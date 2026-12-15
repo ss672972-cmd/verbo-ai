@@ -1,0 +1,15 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.tts_cache/
+.pytest_cache/
+.stimuler_quota.db
+tests/
+server.js
+README.md
+LAUNCH_PLAN.md
+GEMINI.md
+supabase_schema.sql

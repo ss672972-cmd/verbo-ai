@@ -1,0 +1,19 @@
+{
+  "appId": "com.verboai.app",
+  "appName": "Verbo AI",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#f6f5f1",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#f6f5f1"
+    }
+  }
+}

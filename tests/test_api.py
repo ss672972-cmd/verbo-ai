@@ -1,0 +1,695 @@
+"""Tests for Verbo AI FastAPI backend, TTS cache, and Gemini audio endpoints."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+import pytest
+
+import main
+from backend.gemini_service import normalize_audio_mime, resolve_model_name
+from backend.quota_service import QuotaGuardService
+from backend.supabase_service import SupabaseAuthError
+from backend.tts_service import TtsCacheService
+
+client = TestClient(main.app)
+
+
+@pytest.fixture(autouse=True)
+def isolated_quota_db(tmp_path, monkeypatch):
+    """Give each test an isolated SQLite quota store so tests never pollute local state."""
+    monkeypatch.setattr(main, "quota_service", QuotaGuardService(db_path=tmp_path / "quota.db"))
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+
+
+def test_health_and_static_security(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert client.head("/api/health").status_code == 200
+    data = res.json()
+    assert data["ok"] is True
+    assert data["backend"] == "fastapi"
+    assert data["aiConfigured"] is False
+    assert data["model"] == "gemini-3.5-flash-lite"
+    assert "en-US-AvaNeural" in data["voices"]
+
+    index_res = client.get("/")
+    assert index_res.status_code == 200
+    assert "Verbo AI" in index_res.text
+    assert 'rel="manifest"' in index_res.text
+
+    manifest_res = client.get("/manifest.webmanifest")
+    assert manifest_res.status_code == 200
+    assert manifest_res.json()["short_name"] == "Verbo AI"
+
+    sw_res = client.get("/sw.js")
+    assert sw_res.status_code == 200
+    assert "verbo-ai-shell" in sw_res.text
+
+    cfg_res = client.get("/config.js")
+    assert cfg_res.status_code == 200
+    assert "VERBO_CONFIG" in cfg_res.text
+
+    assert client.get("/icon.svg").status_code == 200
+    assert client.get("/icon-192.png").status_code == 200
+    assert client.get("/icon-512.png").status_code == 200
+
+    # Private files must not be served
+    assert client.get("/main.py").status_code == 404
+    assert client.get("/.env").status_code == 404
+
+
+def test_model_and_mime_normalization(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    assert resolve_model_name("gemini-2.5-flash") == "gemini-3.5-flash-lite"
+    assert resolve_model_name("gemini-2.0-flash") == "gemini-3.5-flash-lite"
+    assert resolve_model_name("gemini-4-hydrogen") == "gemini-4-hydrogen"
+    assert normalize_audio_mime("audio/webm;codecs=opus", "clip.webm") == "audio/webm"
+    assert normalize_audio_mime("audio/mp4", "safari.mp4") == "audio/m4a"
+    assert normalize_audio_mime("", "note.ogg") == "audio/ogg"
+
+
+def test_tts_cache_hit_and_miss(tmp_path):
+    calls = 0
+
+    class FakeCommunicate:
+        def __init__(self, text: str, voice: str, rate: str) -> None:
+            self.text = text
+            self.voice = voice
+            self.rate = rate
+
+        async def stream(self):
+            nonlocal calls
+            calls += 1
+            yield {"type": "audio", "data": b"ID3fake-mp3-bytes"}
+
+    test_tts = TtsCacheService(cache_dir=tmp_path)
+
+    with patch.object(main, "tts_service", test_tts), patch("backend.tts_service.edge_tts.Communicate", FakeCommunicate):
+        first = client.post("/api/tts", json={"text": "Hello Sachin", "voice": "en-US-AvaNeural", "rate": 1.0})
+        assert first.status_code == 200
+        assert first.headers["x-tts-cache"] == "MISS"
+        assert first.content == b"ID3fake-mp3-bytes"
+
+        second = client.post("/api/tts", json={"text": "Hello Sachin", "voice": "en-US-AvaNeural", "rate": 1.0})
+        assert second.status_code == 200
+        assert second.headers["x-tts-cache"] == "HIT"
+        assert second.content == b"ID3fake-mp3-bytes"
+        assert calls == 1
+
+        # Also test disk cache survival on a fresh in-memory cache instance
+        restarted_tts = TtsCacheService(cache_dir=tmp_path)
+        with patch.object(main, "tts_service", restarted_tts):
+            third = client.post("/api/tts", json={"text": "Hello Sachin", "voice": "en-US-AvaNeural", "rate": 1.0})
+            assert third.status_code == 200
+            assert third.headers["x-tts-cache"] == "HIT"
+            assert calls == 1
+
+
+def test_tts_validation():
+    bad_voice = client.post("/api/tts", json={"text": "Test", "voice": "bad-voice"})
+    assert bad_voice.status_code == 400
+
+    empty_text = client.post("/api/tts", json={"text": "   "})
+    assert empty_text.status_code == 400
+
+
+def test_evaluate_requires_key_when_missing(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    res = client.post(
+        "/api/evaluate",
+        data={"topic": "Introduce yourself", "transcript": "Hello I am Sachin."},
+    )
+    assert res.status_code == 503
+    assert res.json()["error"] == "GEMINI_API_KEY_MISSING"
+
+
+def test_evaluate_audio_with_mock_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    captured = {}
+
+    class FakeInteractions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            payload = {
+                "transcript": "Good afternoon, I evaluate multimodal AI responses for accuracy.",
+                "band": "7.5",
+                "wpm": 132,
+                "filler_count": 0,
+                "pillars": {"fluency": 82, "pronunciation": 80, "grammar": 84, "vocabulary": 81},
+                "scores": {"grammar": 84, "naturalness": 81, "clarity": 82, "overall": 82},
+                "verdict": "Steady 132 WPM pace with clear consonant endings and zero fillers.",
+                "corrections": [
+                    {
+                        "category": "Natural Phrasing",
+                        "original": "for accuracy",
+                        "suggestion": "for factual accuracy",
+                        "issue": "Adding 'factual' makes the criterion concrete in an interview.",
+                    }
+                ],
+                "natural_rewrite": "Good afternoon, I evaluate multimodal AI responses for factual accuracy.",
+                "top_habits": ["Zero fillers", "Clear pacing"],
+            }
+            return SimpleNamespace(output_text=json.dumps(payload))
+
+    fake_client = SimpleNamespace(interactions=FakeInteractions())
+
+    with patch("backend.gemini_service.genai.Client", return_value=fake_client), patch.object(
+        main.gemini_service, "_maybe_transcribe", return_value=""
+    ):
+        res = client.post(
+            "/api/evaluate",
+            data={
+                "topic": "AI QA",
+                "duration_sec": "10.0",
+                "memory_json": json.dumps(["Watch missing articles", "Target 130 WPM"]),
+            },
+            files={"audio": ("impromptu.webm", b"fake-webm-bytes", "audio/webm;codecs=opus")},
+        )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["usedAudio"] is True
+    assert body["model"] == "gemini-3.5-flash-lite"
+    assert body["analysis"]["band"] == "7.5"
+    assert body["analysis"]["pillars"]["pronunciation"] == 80
+    assert captured["model"] == "gemini-3.5-flash-lite"
+    assert "Watch missing articles" in captured["input"][0]["text"]
+    assert captured["input"][1]["type"] == "audio"
+    assert captured["input"][1]["mime_type"] == "audio/webm"
+
+
+def test_roleplay_and_drill_with_mock_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    def fake_create(**kwargs):
+        if "Target phrase" in str(kwargs["input"]):
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "heard_transcript": "We verified the workflow value.",
+                        "accuracy": 92,
+                        "pronunciation_notes": "Clear V/W contrast on verified and workflow.",
+                        "unclear_words": [],
+                        "tips": [{"focus": "V vs W", "detail": "Maintain crisp lip rounding on workflow."}],
+                    }
+                )
+            )
+        return SimpleNamespace(
+            output_text=json.dumps(
+                {
+                    "reply": "Strong summary. Walk me through one edge case you caught.",
+                    "transcript": "I verify edge cases before approving outputs.",
+                    "band": "7.5",
+                    "wpm": 128,
+                    "filler_count": 0,
+                    "pillars": {"fluency": 83, "pronunciation": 81, "grammar": 85, "vocabulary": 80},
+                    "scores": {"grammar": 85, "naturalness": 80, "clarity": 83, "overall": 83},
+                    "verdict": "Concise and direct response.",
+                    "corrections": [],
+                    "natural_rewrite": "I verify edge cases before approving outputs.",
+                    "top_habits": ["Direct opener"],
+                    "memory_updates": ["Works on AI output verification"],
+                }
+            )
+        )
+
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=fake_create))
+
+    with patch("backend.gemini_service.genai.Client", return_value=fake_client):
+        roleplay_res = client.post(
+            "/api/roleplay",
+            data={
+                "avatar_json": json.dumps({"name": "Sarah", "role": "Coach", "sliders": {"formality": 60}}),
+                "history_json": json.dumps([]),
+                "memory_json": json.dumps([]),
+                "duration_sec": "4.5",
+            },
+            files={"audio": ("turn.mp4", b"fake-mp4-audio", "audio/mp4")},
+        )
+        assert roleplay_res.status_code == 200
+        rp = roleplay_res.json()
+        assert rp["usedAudio"] is True
+        assert "edge case" in rp["reply"]
+        assert rp["analysis"]["memoryUpdates"] == ["Works on AI output verification"]
+
+        drill_res = client.post(
+            "/api/drill",
+            data={"intended_text": "We verified the workflow value."},
+            files={"audio": ("drill.webm", b"fake-webm-audio", "audio/webm")},
+        )
+        assert drill_res.status_code == 200
+        dr = drill_res.json()
+        assert dr["accuracy"] == 92
+        assert dr["heardTranscript"] == "We verified the workflow value."
+
+
+def test_transient_503_falls_back_to_secondary_model(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    seen_models = []
+
+    class FlakyInteractions:
+        def create(self, **kwargs):
+            seen_models.append(kwargs["model"])
+            if kwargs["model"] == "gemini-3.5-flash-lite":
+                raise RuntimeError("Error code: 503 - service_unavailable high demand")
+            return SimpleNamespace(
+                output_text=json.dumps(
+                    {
+                        "transcript": "I test outputs carefully.",
+                        "band": "7.5",
+                        "wpm": 120,
+                        "filler_count": 0,
+                        "pillars": {"fluency": 80, "pronunciation": 80, "grammar": 82, "vocabulary": 80},
+                        "scores": {"grammar": 82, "naturalness": 80, "clarity": 80, "overall": 81},
+                        "verdict": "Clear and concise.",
+                        "corrections": [],
+                        "natural_rewrite": "I test outputs carefully.",
+                        "top_habits": ["Concise delivery"],
+                    }
+                )
+            )
+
+    fake_client = SimpleNamespace(interactions=FlakyInteractions())
+    with patch("backend.gemini_service.genai.Client", return_value=fake_client):
+        res = client.post(
+            "/api/evaluate",
+            data={"topic": "QA", "transcript": "I test outputs carefully.", "duration_sec": "4.0"},
+        )
+    assert res.status_code == 200
+    assert seen_models == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert res.json()["model"] == "gemini-3.1-flash-lite"
+
+
+def test_daily_quota_guard_and_refund_on_upstream_error(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("DAILY_FREE_QUOTA", "2")
+    monkeypatch.setenv("BURST_LIMIT_PER_MIN", "20")
+
+    ok_payload = json.dumps(
+        {
+            "transcript": "I test outputs carefully.",
+            "band": "7.5",
+            "wpm": 120,
+            "filler_count": 0,
+            "pillars": {"fluency": 80, "pronunciation": 80, "grammar": 82, "vocabulary": 80},
+            "scores": {"grammar": 82, "naturalness": 80, "clarity": 80, "overall": 81},
+            "verdict": "Clear and concise.",
+            "corrections": [],
+            "natural_rewrite": "I test outputs carefully.",
+            "top_habits": ["Concise delivery"],
+        }
+    )
+
+    class FailOnceThenOk:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def create(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("Upstream 502 error")
+            return SimpleNamespace(output_text=ok_payload)
+
+    fake_client = SimpleNamespace(interactions=FailOnceThenOk())
+    with patch("backend.gemini_service.genai.Client", return_value=fake_client):
+        # Call 1 fails upstream -> 502, quota must be refunded back to 2/2 remaining
+        fail_res = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        assert fail_res.status_code == 502
+        assert client.get("/api/quota").json()["quota"]["remaining"] == 2
+
+        # Call 2 & 3 succeed -> remaining drops 1 then 0
+        r1 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        assert r1.status_code == 200
+        assert r1.json()["quota"]["remaining"] == 1
+
+        r2 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        assert r2.status_code == 200
+        assert r2.json()["quota"]["remaining"] == 0
+
+        # Call 4 blocked by Daily Quota Guard -> 429
+        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        assert r3.status_code == 429
+        assert r3.json()["error"] == "DAILY_QUOTA_EXCEEDED"
+
+
+def test_burst_rate_limit(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("DAILY_FREE_QUOTA", "10")
+    monkeypatch.setenv("BURST_LIMIT_PER_MIN", "2")
+
+    ok_payload = json.dumps(
+        {
+            "transcript": "Ready.",
+            "band": "7.0",
+            "wpm": 120,
+            "filler_count": 0,
+            "pillars": {"fluency": 78, "pronunciation": 78, "grammar": 78, "vocabulary": 78},
+            "scores": {"grammar": 78, "naturalness": 78, "clarity": 78, "overall": 78},
+            "verdict": "Short turn.",
+            "corrections": [],
+            "natural_rewrite": "Ready.",
+            "top_habits": [],
+        }
+    )
+    fake_client = SimpleNamespace(interactions=SimpleNamespace(create=lambda **_: SimpleNamespace(output_text=ok_payload)))
+    with patch("backend.gemini_service.genai.Client", return_value=fake_client):
+        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."}).status_code == 200
+        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."}).status_code == 200
+        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."})
+        assert r3.status_code == 429
+        assert r3.json()["error"] == "RATE_LIMIT_EXCEEDED"
+
+
+def test_supabase_auth_quota_and_sync(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setenv("DAILY_AUTH_QUOTA", "20")
+
+    async def fake_verify(token: str):
+        if token != "valid-jwt":
+            raise SupabaseAuthError("Invalid token")
+        return {"id": "user-123", "email": "sachin@example.com", "full_name": "Sachin"}
+
+    async def fake_fetch(user, token):
+        return {
+            "cloudEnabled": True,
+            "user": user,
+            "sessions": [{"id": "s1", "ts": "2026-12-08T10:00:00Z", "dateKey": "2026-12-08", "mode": "impromptu", "label": "Intro", "band": 7.5, "overall": 82}],
+            "sharedMemory": ["Watch articles"],
+            "avatarMemories": {"sarah-coach": ["Focus on C1 phrasing"]},
+        }
+
+    async def fake_push(user, token, **kwargs):
+        return {"cloudEnabled": True, "syncedSessions": len(kwargs["sessions"])}
+
+    monkeypatch.setattr(main.supabase_service, "verify_user", fake_verify)
+    monkeypatch.setattr(main.supabase_service, "fetch_cloud_state", fake_fetch)
+    monkeypatch.setattr(main.supabase_service, "push_cloud_state", fake_push)
+
+    # Health shows authenticated user + 20/day limit
+    h = client.get("/api/health", headers={"Authorization": "Bearer valid-jwt"})
+    assert h.status_code == 200
+    assert h.json()["user"]["email"] == "sachin@example.com"
+    assert h.json()["quota"]["limit"] == 20
+
+    # Invalid token rejected on sync
+    assert client.get("/api/sync/state", headers={"Authorization": "Bearer bad"}).status_code == 401
+
+    # Valid sync pull & push
+    pull = client.get("/api/sync/state", headers={"Authorization": "Bearer valid-jwt"})
+    assert pull.status_code == 200
+    assert pull.json()["sharedMemory"] == ["Watch articles"]
+
+    push = client.post(
+        "/api/sync/state",
+        headers={"Authorization": "Bearer valid-jwt"},
+        json={"sessions": [{"id": "s1", "ts": "2026-12-08T10:00:00Z", "dateKey": "2026-12-08", "mode": "impromptu", "label": "Intro"}], "sharedMemory": ["Watch articles"], "avatarMemories": {}},
+    )
+    assert push.status_code == 200
+    assert push.json()["syncedSessions"] == 1
+
+
+def test_store_compliance_cors_and_revenuecat_webhook(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setenv("REVENUECAT_WEBHOOK_SECRET", "rc-secret-123")
+    monkeypatch.setenv("DAILY_PRO_QUOTA", "200")
+
+    async def fake_verify(token: str):
+        if token != "valid-jwt":
+            raise SupabaseAuthError("Invalid token")
+        return {"id": "user-pro-1", "email": "pro@example.com", "full_name": "Pro User"}
+
+    async def fake_delete(user, token):
+        return {"deleted": True, "authUserDeleted": True}
+
+    monkeypatch.setattr(main.supabase_service, "verify_user", fake_verify)
+    monkeypatch.setattr(main.supabase_service, "delete_user_account", fake_delete)
+
+    # Legal pages required for App Store / Play Store
+    priv = client.get("/privacy")
+    assert priv.status_code == 200
+    assert "Privacy Policy" in priv.text
+    assert "ss672972@gmail.com" in priv.text
+
+    terms = client.get("/terms")
+    assert terms.status_code == 200
+    assert "Terms of Use" in terms.text
+    assert "ss672972@gmail.com" in terms.text
+
+    # CORS preflight from Capacitor iOS origin
+    cors_res = client.options(
+        "/api/evaluate",
+        headers={
+            "Origin": "capacitor://localhost",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert cors_res.status_code == 200
+    assert cors_res.headers.get("access-control-allow-origin") == "capacitor://localhost"
+
+    # Webhook rejects missing/bad secret
+    bad_wh = client.post(
+        "/api/webhooks/revenuecat",
+        json={"event": {"type": "INITIAL_PURCHASE", "app_user_id": "user-pro-1"}},
+    )
+    assert bad_wh.status_code == 401
+
+    # Valid INITIAL_PURCHASE upgrades user to Pro (200/day quota)
+    ok_wh = client.post(
+        "/api/webhooks/revenuecat",
+        headers={"Authorization": "Bearer rc-secret-123"},
+        json={
+            "event": {
+                "id": "evt-1",
+                "type": "INITIAL_PURCHASE",
+                "app_user_id": "user-pro-1",
+                "product_id": "verbo_pro_annual",
+                "store": "APP_STORE",
+            }
+        },
+    )
+    assert ok_wh.status_code == 200
+    assert ok_wh.json()["subscription"]["tier"] == "pro"
+
+    sub_res = client.get("/api/subscription", headers={"Authorization": "Bearer valid-jwt"})
+    assert sub_res.status_code == 200
+    assert sub_res.json()["subscription"]["tier"] == "pro"
+    assert sub_res.json()["quota"]["limit"] == 200
+
+    # Expiration downgrades back to free
+    exp_wh = client.post(
+        "/api/webhooks/revenuecat",
+        headers={"Authorization": "Bearer rc-secret-123"},
+        json={"event": {"id": "evt-2", "type": "EXPIRATION", "app_user_id": "user-pro-1"}},
+    )
+    assert exp_wh.status_code == 200
+    assert exp_wh.json()["subscription"]["tier"] == "free"
+
+    # In-app Account Deletion (Apple Guideline 5.1.1(v))
+    del_res = client.delete("/api/account", headers={"Authorization": "Bearer valid-jwt"})
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+
+def test_email_otp_auth_flow(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+
+    unconf = client.post("/api/auth/email/otp", json={"email": "learner@example.com"})
+    assert unconf.status_code == 503
+    assert unconf.json()["error"] == "SUPABASE_NOT_CONFIGURED"
+
+    monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-key")
+
+    async def fake_send_otp(email: str, *, redirect_to: str | None = None):
+        return {"sent": True, "email": email, "redirectTo": redirect_to}
+
+    async def fake_verify_otp(email: str, token: str):
+        if token != "123456":
+            raise SupabaseAuthError("Invalid OTP code.")
+        return {
+            "accessToken": "otp-jwt-123",
+            "user": {"id": "user-otp-1", "email": email, "full_name": "Asha"},
+        }
+
+    monkeypatch.setattr(main.supabase_service, "send_email_otp", fake_send_otp)
+    monkeypatch.setattr(main.supabase_service, "verify_email_otp", fake_verify_otp)
+
+    sent_res = client.post("/api/auth/email/otp", json={"email": "asha@example.com"})
+    assert sent_res.status_code == 200
+    assert sent_res.json()["sent"] is True
+
+    redir_res = client.post(
+        "/api/auth/email/otp",
+        json={"email": "asha@example.com", "redirectTo": "http://127.0.0.1:3456/phone"},
+    )
+    assert redir_res.status_code == 200
+    assert redir_res.json()["redirectTo"] == "http://127.0.0.1:3456/phone"
+
+    blocked_redir = client.post(
+        "/api/auth/email/otp",
+        json={"email": "asha@example.com", "redirectTo": "https://untrusted.example/steal"},
+    )
+    assert blocked_redir.status_code == 200
+    assert blocked_redir.json()["redirectTo"] is None
+
+    bad_verify = client.post(
+        "/api/auth/email/verify",
+        json={"email": "asha@example.com", "token": "000000"},
+    )
+    assert bad_verify.status_code == 401
+
+    ok_verify = client.post(
+        "/api/auth/email/verify",
+        json={"email": "asha@example.com", "token": "123456"},
+    )
+    assert ok_verify.status_code == 200
+    assert ok_verify.json()["accessToken"] == "otp-jwt-123"
+    assert ok_verify.json()["user"]["email"] == "asha@example.com"
+
+
+def test_learner_profile_forwarded_to_gemini(monkeypatch):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_ANON_KEY", raising=False)
+
+    captured = {}
+
+    async def fake_evaluate_speech(**kwargs):
+        captured["evaluate"] = kwargs.get("learner_profile")
+        return {
+            "source": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "transcript": kwargs.get("transcript") or "Hello world",
+            "insights": {
+                "overallBand": 7.0,
+                "fluency": 7.0,
+                "vocabulary": 7.0,
+                "grammar": 7.0,
+                "pronunciation": 7.0,
+                "wpm": 120,
+                "fillers": 0,
+                "level": "B2",
+                "summary": "Clear speech.",
+                "coachTip": "Good pacing.",
+                "mistakes": [],
+                "upgrades": [],
+                "rewrites": ["Fluent rewrite."],
+                "habits": [],
+                "grammarFocus": [],
+                "vocabIdeas": [],
+                "vocabUpgradeCount": 1,
+                "weakestPillar": "pronunciation",
+            },
+        }
+
+    async def fake_evaluate_roleplay_turn(**kwargs):
+        captured["roleplay"] = kwargs.get("learner_profile")
+        return {
+            "source": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "transcript": kwargs.get("user_text") or "Hello Sarah",
+            "reply": "Hi Asha! Nice opener.",
+            "feedback": "Clear start.",
+            "coachTip": "Keep going.",
+            "insights": {
+                "overallBand": 7.0,
+                "fluency": 7.0,
+                "vocabulary": 7.0,
+                "grammar": 7.0,
+                "pronunciation": 7.0,
+                "wpm": 120,
+                "fillers": 0,
+                "level": "B2",
+                "mistakes": [],
+                "upgrades": [],
+                "rewrites": [],
+            },
+            "newMemory": None,
+        }
+
+    monkeypatch.setattr(main.gemini_service, "evaluate_speech", fake_evaluate_speech)
+    monkeypatch.setattr(main.gemini_service, "evaluate_roleplay_turn", fake_evaluate_roleplay_turn)
+
+    profile_json = '{"name":"Asha","goal":"IELTS / Fluency","level":"Beginner (A1-A2)"}'
+    ev_res = client.post(
+        "/api/evaluate",
+        data={
+            "topic": "Introduce yourself",
+            "transcript": "Hi I am Asha preparing for IELTS.",
+            "learner_profile_json": profile_json,
+        },
+    )
+    assert ev_res.status_code == 200
+    assert captured["evaluate"]["name"] == "Asha"
+    assert captured["evaluate"]["goal"] == "IELTS / Fluency"
+
+    rp_res = client.post(
+        "/api/roleplay",
+        data={
+            "avatar_json": '{"id":"sarah-coach","name":"Sarah"}',
+            "user_text": "Hi Sarah, ready to practice.",
+            "learner_profile_json": profile_json,
+        },
+    )
+    assert rp_res.status_code == 200
+    assert captured["roleplay"]["name"] == "Asha"
+    assert captured["roleplay"]["level"] == "Beginner (A1-A2)"
+
+
+def test_reward_ad_restores_turns(monkeypatch):
+    monkeypatch.setenv("DAILY_FREE_QUOTA", "2")
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
+    monkeypatch.delenv("REWARDED_ADS_ENABLED", raising=False)
+
+    async def fake_eval(**kwargs):
+        return {
+            "source": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "transcript": "Test speech",
+            "insights": {"overallBand": 6.5, "weakestPillar": "fluency"},
+        }
+
+    monkeypatch.setattr(main.gemini_service, "evaluate_speech", fake_eval)
+
+    # Disabled by default so unverified ad endpoint cannot be abused in production
+    assert client.get("/api/health").json()["billing"]["rewardAdsEnabled"] is False
+    disabled_ad = client.post("/api/quota/reward-ad")
+    assert disabled_ad.status_code == 503
+    assert disabled_ad.json()["error"] == "REWARDED_ADS_NOT_CONFIGURED"
+
+    # Consume all 2 free turns
+    assert client.post("/api/evaluate", data={"topic": "T1", "transcript": "Hello"}).status_code == 200
+    assert client.post("/api/evaluate", data={"topic": "T2", "transcript": "World"}).status_code == 200
+    blocked = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Again"})
+    assert blocked.status_code == 429
+
+    # When explicitly enabled, rewarded ad grants +2 turns back (capped at MAX_DAILY_AD_REWARDS=1)
+    monkeypatch.setenv("REWARDED_ADS_ENABLED", "true")
+    monkeypatch.setenv("MAX_DAILY_AD_REWARDS", "1")
+    assert client.get("/api/health").json()["billing"]["rewardAdsEnabled"] is True
+
+    ad_res = client.post("/api/quota/reward-ad")
+    assert ad_res.status_code == 200
+    assert ad_res.json()["bonusTurns"] == 2
+    assert ad_res.json()["quota"]["remaining"] == 2
+
+    # Repeat ad claim on the same day is blocked
+    second_ad = client.post("/api/quota/reward-ad")
+    assert second_ad.status_code == 429
+    assert second_ad.json()["error"] == "AD_REWARD_LIMIT_EXCEEDED"
+
+    # Next evaluation succeeds again
+    resumed = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Resumed"})
+    assert resumed.status_code == 200

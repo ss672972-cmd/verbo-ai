@@ -1,0 +1,22 @@
+{
+  "name": "verbo-ai-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Verbo AI English Speaking & Listening Coach — Google Play & Apple App Store wrapper",
+  "scripts": {
+    "prepare:www": "python3 scripts/prepare_mobile_www.py",
+    "sync:mobile": "python3 scripts/prepare_mobile_www.py && npx cap sync"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/splash-screen": "^6.0.3",
+    "@capacitor/status-bar": "^6.0.2",
+    "@revenuecat/purchases-capacitor": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/ios": "^6.2.0"
+  }
+}

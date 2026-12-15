@@ -1,0 +1,17 @@
+.venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.tts_cache/
+.pytest_cache/
+.stimuler_quota.db
+*.db
+*.log
+.DS_Store
+.cowork/
+node_modules/
+www/
+android/app/build/
+ios/App/Pods/

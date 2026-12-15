@@ -1,0 +1,33 @@
+app = "verbo-ai"
+primary_region = "bom"
+
+[build]
+
+[env]
+  PORT = "8080"
+  HOST = "0.0.0.0"
+  GEMINI_MODEL = "gemini-3.5-flash-lite"
+  DAILY_FREE_QUOTA = "10"
+  DAILY_AUTH_QUOTA = "20"
+  DAILY_PRO_QUOTA = "200"
+  BURST_LIMIT_PER_MIN = "12"
+  REWARDED_ADS_ENABLED = "false"
+  SUPPORT_EMAIL = "ss672972@gmail.com"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: verbo-ai
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DAILY_FREE_QUOTA
+        value: "10"
+      - key: DAILY_AUTH_QUOTA
+        value: "20"
+      - key: DAILY_PRO_QUOTA
+        value: "200"
+      - key: BURST_LIMIT_PER_MIN
+        value: "12"
+      - key: REWARDED_ADS_ENABLED
+        value: "false"
+      - key: SUPPORT_EMAIL
+        value: "ss672972@gmail.com"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: REVENUECAT_WEBHOOK_SECRET
+        sync: false
+      - key: REVENUECAT_APPLE_API_KEY
+        sync: false
+      - key: REVENUECAT_GOOGLE_API_KEY
+        sync: false
