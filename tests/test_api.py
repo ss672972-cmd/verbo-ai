@@ -701,3 +701,47 @@ def test_reward_ad_restores_turns(monkeypatch):
     # Next evaluation succeeds again
     resumed = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Resumed"})
     assert resumed.status_code == 200
+
+
+def test_gemini_tts_primary_and_edge_fallback(tmp_path):
+    gem_tts = TtsCacheService(cache_dir=tmp_path, gemini_api_key="test-gemini-key")
+    gem_calls = 0
+    edge_voices_seen = []
+
+    def fake_gemini_sync(text: str, voice_id: str, rate):
+        nonlocal gem_calls
+        gem_calls += 1
+        return b"RIFFfake-wav-audio"
+
+    class FakeEdgeCommunicate:
+        def __init__(self, text: str, voice: str, rate: str) -> None:
+            edge_voices_seen.append(voice)
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"ID3edge-fallback-mp3"}
+
+    with patch.object(main, "tts_service", gem_tts), patch.object(
+        gem_tts, "_synthesize_gemini_sync", fake_gemini_sync
+    ):
+        first = client.post("/api/tts", json={"text": "Hi Sarah", "voice": "en-US-AvaNeural", "rate": 1.0})
+        assert first.status_code == 200
+        assert first.headers["content-type"].startswith("audio/wav")
+        assert first.headers["x-tts-cache"] == "MISS"
+        assert gem_calls == 1
+
+        second = client.post("/api/tts", json={"text": "Hi Sarah", "voice": "en-US-AvaNeural", "rate": 1.0})
+        assert second.status_code == 200
+        assert second.headers["x-tts-cache"] == "HIT"
+        assert gem_calls == 1
+
+    def failing_gemini_sync(text: str, voice_id: str, rate):
+        raise RuntimeError("rate limited")
+
+    with patch.object(main, "tts_service", gem_tts), patch.object(
+        gem_tts, "_synthesize_gemini_sync", failing_gemini_sync
+    ), patch("backend.tts_service.edge_tts.Communicate", FakeEdgeCommunicate):
+        fb = client.post("/api/tts", json={"text": "Fallback line", "voice": "en-US-AvaNeural", "rate": 1.0})
+        assert fb.status_code == 200
+        assert fb.headers["content-type"].startswith("audio/mpeg")
+        assert fb.content == b"ID3edge-fallback-mp3"
+        assert edge_voices_seen == ["en-US-AvaMultilingualNeural"]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hmac
 import html
@@ -77,7 +79,58 @@ SUBSCRIPTION_PLANS = [
     },
 ]
 
-app = FastAPI(title="Verbo AI API", version="3.2.0-store")
+STARTER_GREETINGS_WARMUP = (
+    (
+        "Hey there, I'm Sarah, your speaking coach. Let's sharpen your clarity today. In 45 seconds, tell me about a complex project or decision you handled recently—lead with the outcome first, and keep your fillers at zero.",
+        "en-US-AvaNeural",
+        1.0,
+    ),
+    (
+        "Hi there, I'm Alex, and I'll be running your mock interview today. To kick things off, tell me about yourself and one achievement you're proud of in 60 seconds.",
+        "en-US-AndrewNeural",
+        1.0,
+    ),
+    (
+        "Hello, lovely to catch up. We have a tight deadline coming up next week—walk me through your plan so far and highlight any blockers early.",
+        "en-GB-SoniaNeural",
+        1.0,
+    ),
+    (
+        "Good to see you! Today let's warm up with an IELTS-style question: Tell me about a skill you learned recently and why it became useful in your daily life.",
+        "en-IN-NeerjaNeural",
+        0.95,
+    ),
+    (
+        "Hey! Good to catch up today. How has your week been going—anything fun planned for the weekend, or have you been super busy?",
+        "en-IN-PrabhatNeural",
+        1.0,
+    ),
+)
+
+
+async def _prewarm_starter_greetings() -> None:
+    """Warm starter partner greetings in the background so first Speak taps play instantly."""
+    for text, voice, rate in STARTER_GREETINGS_WARMUP:
+        try:
+            await tts_service.synthesize(text=text, voice=voice, rate=rate)
+        except Exception:
+            pass
+        await asyncio.sleep(0.4)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    warm_task = None
+    if tts_service.has_gemini_tts() and not os.getenv("PYTEST_CURRENT_TEST"):
+        warm_task = asyncio.create_task(_prewarm_starter_greetings())
+    try:
+        yield
+    finally:
+        if warm_task and not warm_task.done():
+            warm_task.cancel()
+
+
+app = FastAPI(title="Verbo AI API", version="3.2.0-store", lifespan=_lifespan)
 
 _raw_origins = (os.getenv("ALLOWED_ORIGINS") or "").strip()
 _cors_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()] if _raw_origins else DEFAULT_CORS_ORIGINS
@@ -90,7 +143,10 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "X-Client-Id"],
 )
 
-tts_service = TtsCacheService(cache_dir=DATA_DIR / ".tts_cache")
+tts_service = TtsCacheService(
+    cache_dir=DATA_DIR / ".tts_cache",
+    gemini_api_key=os.getenv("GEMINI_API_KEY"),
+)
 gemini_service = GeminiAudioCoachService()
 quota_service = QuotaGuardService(db_path=DATA_DIR / ".stimuler_quota.db")
 supabase_service = SupabaseSyncService()
@@ -216,7 +272,7 @@ async def health(request: Request) -> JSONResponse:
         content={
             "ok": True,
             "backend": "fastapi",
-            "tts": "edge-tts",
+            "tts": "gemini-tts" if tts_service.has_gemini_tts() else "edge-tts",
             "voices": list(ALLOWED_VOICES),
             "aiConfigured": gemini_service.is_configured(),
             "model": gemini_service.current_model(),
@@ -485,7 +541,8 @@ async def synthesize_tts(payload: TtsRequest) -> Response:
         **_security_headers(),
         "X-TTS-Cache": cache_status,
     }
-    return Response(content=mp3_bytes, media_type="audio/mpeg", headers=headers)
+    media_type = "audio/wav" if mp3_bytes[:4] == b"RIFF" else "audio/mpeg"
+    return Response(content=mp3_bytes, media_type=media_type, headers=headers)
 
 
 @app.post("/api/evaluate")
