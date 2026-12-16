@@ -1,4 +1,4 @@
-const CACHE_NAME = 'verbo-ai-shell-v2';
+const CACHE_NAME = 'verbo-ai-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -6,6 +6,7 @@ const SHELL_ASSETS = [
   '/config.js',
   '/avatars.js',
   '/engine.js',
+  '/onboarding.js',
   '/app.js',
   '/manifest.webmanifest',
   '/icon.svg',

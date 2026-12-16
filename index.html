@@ -884,6 +884,9 @@
     </section>
   </div>
 
+  <!-- 10-Screen Stimuler-Style First-Run Onboarding -->
+  <div id="onboardingFlowOverlay" class="sf-overlay hidden" role="dialog" aria-modal="true" aria-label="Verbo AI Onboarding"></div>
+
   <!-- Avatar Create/Edit Modal -->
   <div id="avatarModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="avatarModalTitle">
     <div class="modal-card">
@@ -1138,19 +1141,20 @@
         <div>
           <span class="field-label">What is your main goal?</span>
           <div id="goalChoicesGrid" class="choice-grid">
-            <button class="choice-pill active" type="button" data-goal="Career & Interviews">Career &amp; Interviews</button>
-            <button class="choice-pill" type="button" data-goal="IELTS / TOEFL">IELTS / TOEFL</button>
-            <button class="choice-pill" type="button" data-goal="Client & Work Calls">Work &amp; Client Calls</button>
-            <button class="choice-pill" type="button" data-goal="Daily Confidence">Daily Confidence</button>
+            <button class="choice-pill active" type="button" data-goal="Crack Job Interviews">Crack Job Interviews</button>
+            <button class="choice-pill" type="button" data-goal="IELTS / TOEFL / Exam Prep">IELTS / TOEFL / Exam Prep</button>
+            <button class="choice-pill" type="button" data-goal="Career & Workplace Growth">Career &amp; Workplace Growth</button>
+            <button class="choice-pill" type="button" data-goal="Everyday Fluency & Confidence">Everyday Fluency</button>
           </div>
         </div>
 
         <div>
           <span class="field-label">Current speaking comfort</span>
-          <div id="levelChoicesGrid" class="choice-grid choice-grid-3">
-            <button class="choice-pill" type="button" data-level="Beginner (A2)">Beginner (A2)</button>
-            <button class="choice-pill active" type="button" data-level="Intermediate (B1-B2)">Intermediate</button>
-            <button class="choice-pill" type="button" data-level="Advanced (C1+)">Advanced (C1+)</button>
+          <div id="levelChoicesGrid" class="choice-grid">
+            <button class="choice-pill" type="button" data-level="Beginner (A1–A2)">Beginner (A1–A2)</button>
+            <button class="choice-pill active" type="button" data-level="Intermediate (B1)">Intermediate (B1)</button>
+            <button class="choice-pill" type="button" data-level="Upper-Intermediate (B2)">Upper-Int (B2)</button>
+            <button class="choice-pill" type="button" data-level="Advanced (C1)">Advanced (C1)</button>
           </div>
         </div>
 
@@ -1266,6 +1270,7 @@
   <script src="/config.js"></script>
   <script src="/avatars.js"></script>
   <script src="/engine.js"></script>
+  <script src="/onboarding.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

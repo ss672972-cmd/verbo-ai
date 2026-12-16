@@ -37,8 +37,8 @@
     welcomed: false,
     name: '',
     email: '',
-    goal: 'Career & Interviews',
-    level: 'Intermediate (B1-B2)',
+    goal: 'Crack Job Interviews',
+    level: 'Intermediate (B1)',
     nativeLang: '',
   };
 
@@ -842,6 +842,11 @@
     $('profileDeleteAccountBtn')?.classList.toggle('hidden', !isSignedIn);
   }
 
+  function isOnboardingOverlayOpen() {
+    const ov = $('onboardingFlowOverlay');
+    return Boolean(ov && !ov.classList.contains('hidden'));
+  }
+
   function setAuthStep(step) {
     const target = ['welcome', 'setup', 'login'].includes(step) ? step : 'welcome';
     state.authStep = target;
@@ -851,7 +856,8 @@
 
     const closeBtn = $('closeAuthModalBtn');
     if (closeBtn) {
-      closeBtn.classList.toggle('hidden', !state.learnerProfile?.welcomed && !state.authUser);
+      const canDismiss = Boolean(state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen());
+      closeBtn.classList.toggle('hidden', !canDismiss);
     }
 
     const stepNum = target === 'welcome' ? 1 : target === 'setup' ? 2 : 3;
@@ -921,7 +927,108 @@
     }
   }
 
+  let onboardingCtrl = null;
+
+  function markOnboardingDoneFromAuth() {
+    try {
+      localStorage.setItem('onboardingCompleted', 'true');
+    } catch {
+      // ignore
+    }
+    if (onboardingCtrl) onboardingCtrl.close();
+  }
+
+  function initOnboardingController() {
+    if (onboardingCtrl || !window.VerboOnboarding?.createOnboardingController) return;
+    onboardingCtrl = window.VerboOnboarding.createOnboardingController({
+      onAlreadyHaveAccount: () => openAuthModal('login'),
+      evaluateAudio: async ({ topic, audioBlob, durationSec }) => {
+        if (!isServerAiActive() || !audioBlob || audioBlob.size === 0) return null;
+        try {
+          const form = new FormData();
+          form.append('topic', topic || '15-second speaking baseline');
+          if (durationSec) form.append('duration_sec', String(durationSec));
+          form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
+          const ext = audioExtensionForMime(audioBlob.type);
+          form.append('audio', audioBlob, `baseline.${ext}`);
+          const res = await fetch(apiUrl('/api/evaluate'), {
+            method: 'POST',
+            headers: authHeaders(),
+            body: form,
+          });
+          if (!res.ok) return null;
+          const data = await res.json();
+          if (data.quota) {
+            state.quota = data.quota;
+            renderQuotaPill();
+          }
+          return data.analysis || null;
+        } catch {
+          return null;
+        }
+      },
+      onComplete: (payload) => {
+        state.learnerProfile = {
+          ...DEFAULT_LEARNER_PROFILE,
+          ...(state.learnerProfile || {}),
+          welcomed: true,
+          goal: payload.goal || DEFAULT_LEARNER_PROFILE.goal,
+          level: payload.level || DEFAULT_LEARNER_PROFILE.level,
+        };
+        state.onboarding = {
+          status: 'completed',
+          baselineBand: payload.baselineScore?.band || null,
+          weakPillar: null,
+          topHabits: Array.isArray(payload.challenges) ? payload.challenges.slice(0, 3) : [],
+          completedAt: payload.completedAt || new Date().toISOString(),
+        };
+
+        const goalNote = `Goal: ${state.learnerProfile.goal} (${state.learnerProfile.level} → ${payload.targetLevel || 'next level'}, ${payload.dailyCommitment || '10 min/day'}).`;
+        const focusNote =
+          Array.isArray(payload.challenges) && payload.challenges.length > 0
+            ? `Focus areas: ${payload.challenges.join('; ')}.`
+            : '';
+        const merged = [goalNote, focusNote, ...(state.sharedMemory || [])].filter(Boolean);
+        const seen = new Set();
+        state.sharedMemory = merged.filter((item) => {
+          const k = item.toLowerCase();
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        }).slice(0, 10);
+
+        if (payload.baselineScore?.source === 'ai') {
+          recordPracticeSession({
+            mode: 'impromptu',
+            label: 'Onboarding Baseline Check',
+            analysis: {
+              band: payload.baselineScore.band,
+              overall: payload.baselineScore.overall,
+              wpm: payload.baselineScore.wpm,
+              pillars: payload.baselineScore.pillars,
+              verdict: payload.baselineScore.insight,
+              fillerCount: 0,
+              wordCount: (payload.baselineScore.transcript || '').split(/\s+/).filter(Boolean).length,
+            },
+          });
+        }
+
+        persistAll();
+        renderOnboardingBanner();
+        renderQuickPrompts();
+        renderProfileView();
+        renderProgressView();
+        switchView('impromptu');
+      },
+    });
+  }
+
   function completeGuestOnboarding() {
+    if (isOnboardingOverlayOpen()) {
+      closeAuthModal();
+      if (onboardingCtrl) onboardingCtrl.open(2);
+      return;
+    }
     if (state.authStep === 'setup') {
       const valid = validateSetupFields();
       if (!valid) return;
@@ -940,6 +1047,7 @@
       ...(state.learnerProfile || {}),
       welcomed: true,
     };
+    markOnboardingDoneFromAuth();
     persistAll();
     closeAuthModal();
     if (firstTime && state.onboarding?.status !== 'completed') {
@@ -1074,6 +1182,7 @@
         ...(state.learnerProfile || {}),
         welcomed: true,
       };
+      markOnboardingDoneFromAuth();
       persistAll();
       closeAuthModal();
       await checkServerHealth();
@@ -1204,6 +1313,7 @@
       for (const k of Object.values(STORAGE_KEYS)) {
         localStorage.removeItem(k);
       }
+      onboardingCtrl?.clearPersisted();
       state.authToken = '';
       state.authUser = null;
       initState();
@@ -1212,7 +1322,8 @@
       renderProgressView();
       checkServerHealth();
       switchView('impromptu');
-      openAuthModal('welcome');
+      if (onboardingCtrl) onboardingCtrl.open(1);
+      else openAuthModal('welcome');
     } catch (err) {
       window.alert(`Could not delete account: ${err.message}`);
     }
@@ -1303,6 +1414,7 @@
         renderQuotaPill();
         renderCloudSyncPanel();
         if (state.authUser) {
+          markOnboardingDoneFromAuth();
           state.learnerProfile = {
             ...DEFAULT_LEARNER_PROFILE,
             ...(state.learnerProfile || {}),
@@ -3608,6 +3720,7 @@
       name: '',
       email: '',
     };
+    onboardingCtrl?.clearPersisted();
     persistAll();
     if ($('learnerNameInput')) $('learnerNameInput').value = '';
     if ($('learnerEmailInput')) $('learnerEmailInput').value = '';
@@ -3616,7 +3729,8 @@
     closeSettingsModal();
     renderCloudSyncPanel();
     switchView('impromptu');
-    openAuthModal('welcome');
+    if (onboardingCtrl) onboardingCtrl.open(1);
+    else openAuthModal('welcome');
     checkServerHealth();
   }
 
@@ -3650,7 +3764,24 @@
     $('welcomeNextBtn')?.addEventListener('click', () => setAuthStep('setup'));
     $('welcomeSkipToLoginBtn')?.addEventListener('click', () => setAuthStep('login'));
     $('closeAuthModalBtn')?.addEventListener('click', () => {
-      if (state.learnerProfile?.welcomed || state.authUser) closeAuthModal();
+      if (state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen()) closeAuthModal();
+    });
+    $('authWelcomeModal')?.addEventListener('click', (e) => {
+      if (
+        e.target === $('authWelcomeModal') &&
+        (state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen())
+      ) {
+        closeAuthModal();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (
+        e.key === 'Escape' &&
+        !$('authWelcomeModal')?.classList.contains('hidden') &&
+        (state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen())
+      ) {
+        closeAuthModal();
+      }
     });
     $('setupBackBtn')?.addEventListener('click', () => {
       if (state.authUser || state.learnerProfile?.welcomed) {
@@ -3673,6 +3804,10 @@
       }
     });
     $('loginBackBtn')?.addEventListener('click', () => {
+      if (isOnboardingOverlayOpen()) {
+        closeAuthModal();
+        return;
+      }
       if (state.authUser || state.learnerProfile?.welcomed) {
         closeAuthModal();
         switchView('profile');
@@ -3934,10 +4069,12 @@
       for (const k of Object.values(STORAGE_KEYS)) {
         localStorage.removeItem(k);
       }
+      onboardingCtrl?.clearPersisted();
       initState();
       closeSettingsModal();
       renderRoleplayAll();
       switchView(state.settings.activeView || 'impromptu');
+      if (onboardingCtrl) onboardingCtrl.open(1);
     });
 
     $('avatarModal').addEventListener('click', (e) => {
@@ -3955,6 +4092,8 @@
       for (const k of Object.values(STORAGE_KEYS)) {
         localStorage.removeItem(k);
       }
+      localStorage.removeItem('verbo_onboarding_data');
+      localStorage.removeItem('onboardingCompleted');
       urlParams.delete('fresh');
       const cleanQs = urlParams.toString();
       const nextUrl = window.location.pathname + (cleanQs ? `?${cleanQs}` : '') + window.location.hash;
@@ -3964,6 +4103,7 @@
     // ignore
   }
   loadStoredAuthToken();
+  initOnboardingController();
   initState();
   applyTheme();
   renderStreakPill();
@@ -3984,8 +4124,9 @@
     $('phonePreviewBtn')?.classList.add('hidden');
   }
 
-  if (!state.learnerProfile?.welcomed && !state.authToken) {
-    openAuthModal('welcome');
+  if (!onboardingCtrl?.isCompleted() && !state.learnerProfile?.welcomed && !state.authToken) {
+    if (onboardingCtrl) onboardingCtrl.open(1);
+    else openAuthModal('welcome');
   }
 
   if ('serviceWorker' in navigator && !isCapacitorNative()) {

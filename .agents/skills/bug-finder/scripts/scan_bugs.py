@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 
-JS_FILES = ["app.js", "avatars.js", "engine.js", "config.js", "sw.js"]
+JS_FILES = ["app.js", "avatars.js", "engine.js", "onboarding.js", "config.js", "sw.js"]
 PY_FILES = [
     "main.py",
     "backend/__init__.py",
@@ -28,6 +28,7 @@ WWW_SYNC_FILES = [
     "styles.css",
     "avatars.js",
     "engine.js",
+    "onboarding.js",
     "app.js",
     "manifest.webmanifest",
 ]
