@@ -96,7 +96,17 @@
 
   // Audio playback & caching for Neural TTS
   const ttsBlobCache = new Map();
+  const SILENT_WAV_URI =
+    'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+  let sharedTtsAudio = null;
   let currentAudioEl = null;
+  let ttsRequestSeq = 0;
+  let activeTtsAbort = null;
+  let activeSpeechUtterance = null;
+  let ttsAudioUnlocked = false;
+  let isPartnerSpeaking = false;
+  let hasEnteredSpeakSession = false;
+  let lastAutoSpokenGreetingKey = '';
 
   // Speech recognition & MediaRecorder handles
   const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition || null;
@@ -340,7 +350,39 @@
     }
   }
 
-  function switchView(viewName) {
+  function getPartnerGreetingText(av) {
+    if (!av) return '';
+    const list = state.conversations[av.id] || [];
+    if (list.length === 1 && list[0]?.role === 'assistant' && list[0].text) {
+      return list[0].text;
+    }
+    return av.openingLine || list.find((m) => m.role === 'assistant')?.text || '';
+  }
+
+  function speakPartnerOpeningGreeting(av, options = {}) {
+    const partner = av || getActiveAvatar();
+    if (!partner || !state.settings.autoSpeak) return false;
+    const text = getPartnerGreetingText(partner);
+    if (!text) return false;
+    const key = `${partner.id}|${partner.voice}|${text}`;
+    if (!options.force && key === lastAutoSpokenGreetingKey) {
+      return false;
+    }
+    lastAutoSpokenGreetingKey = key;
+    playNeuralTTS(
+      text,
+      partner.voice || state.settings.rewriteVoice,
+      partner.sliders?.speakingSpeed || 1.0,
+      { showPartnerSpeaking: true }
+    );
+    return true;
+  }
+
+  function switchView(viewName, options = {}) {
+    const prevView = state.settings.activeView;
+    if (prevView === 'roleplay' && viewName !== 'roleplay') {
+      stopAllAudio();
+    }
     state.settings.activeView = viewName;
     persistAll();
 
@@ -359,6 +401,20 @@
 
     if (viewName === 'home') {
       renderHome();
+    } else if (viewName === 'roleplay') {
+      if (!options.silent && prevView !== 'roleplay') {
+        if (options.ensureChatPane !== false) {
+          switchRoleplayPane('chat');
+        }
+        const av = getActiveAvatar();
+        const conv = state.conversations[av.id] || [];
+        const hasUserReplies = conv.some((m) => m.role === 'user');
+        const isFirstSpeakEntry = !hasEnteredSpeakSession;
+        hasEnteredSpeakSession = true;
+        if (options.forceGreeting || !hasUserReplies || isFirstSpeakEntry) {
+          speakPartnerOpeningGreeting(av, { force: true });
+        }
+      }
     } else if (viewName === 'progress') {
       renderProgressView();
     } else if (viewName === 'profile') {
@@ -367,14 +423,89 @@
   }
 
   // Neural Edge TTS Player
+  function getOrCreateSharedAudio() {
+    if (!sharedTtsAudio) {
+      sharedTtsAudio = new Audio();
+      sharedTtsAudio.preload = 'auto';
+      sharedTtsAudio.setAttribute('playsinline', '');
+      sharedTtsAudio.setAttribute('webkit-playsinline', '');
+    }
+    return sharedTtsAudio;
+  }
+
+  function setPartnerSpeaking(active) {
+    isPartnerSpeaking = Boolean(active);
+    const onlineWrap = $('activeAvatarOnlineWrap');
+    const badge = $('partnerSpeakingBadge');
+    if (onlineWrap) {
+      onlineWrap.classList.toggle('is-speaking', isPartnerSpeaking);
+    }
+    if (badge) {
+      badge.classList.toggle('hidden', !isPartnerSpeaking);
+    }
+  }
+
+  function unlockTtsAudio() {
+    if (ttsAudioUnlocked) return;
+    try {
+      const audio = getOrCreateSharedAudio();
+      if (!audio.paused && audio.src && !audio.src.startsWith('data:audio/wav')) {
+        ttsAudioUnlocked = true;
+        return;
+      }
+      audio.onended = null;
+      audio.onerror = null;
+      audio.src = SILENT_WAV_URI;
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            ttsAudioUnlocked = true;
+            if (audio.src === SILENT_WAV_URI) {
+              audio.pause();
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   function stopAllAudio() {
+    ttsRequestSeq += 1;
+    if (activeTtsAbort) {
+      try {
+        activeTtsAbort.abort();
+      } catch {
+        // ignore
+      }
+      activeTtsAbort = null;
+    }
     if (currentAudioEl) {
+      currentAudioEl.onended = null;
+      currentAudioEl.onerror = null;
       currentAudioEl.pause();
-      currentAudioEl.currentTime = 0;
+      try {
+        currentAudioEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
       currentAudioEl = null;
     }
+    if (sharedTtsAudio && !sharedTtsAudio.paused) {
+      sharedTtsAudio.onended = null;
+      sharedTtsAudio.onerror = null;
+      sharedTtsAudio.pause();
+    }
+    activeSpeechUtterance = null;
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
+    }
+    setPartnerSpeaking(false);
+    const dot = $('ttsDot');
+    if (dot && dot.classList.contains('busy')) {
+      setTtsStatus(state.serverAiConfigured ? 'Voice Ready' : 'Offline Voice', state.serverAiConfigured ? 'ok' : 'warn');
     }
   }
 
@@ -1486,20 +1617,28 @@
     renderCloudSyncPanel();
   }
 
-  async function playNeuralTTS(text, voice, rate) {
+  async function playNeuralTTS(text, voice, rate, options = {}) {
     const cleanText = String(text || '').trim();
     if (!cleanText) return;
 
     const chosenVoice = voice || state.settings.rewriteVoice || 'en-US-AvaNeural';
     const chosenRate = Number(rate) || 1.0;
     const cacheKey = `${chosenVoice}|${chosenRate.toFixed(2)}|${cleanText}`;
+    const showSpeaking = options.showPartnerSpeaking !== false && state.settings.activeView === 'roleplay';
 
     stopAllAudio();
+    const reqId = ttsRequestSeq;
 
     try {
       let blobUrl = ttsBlobCache.get(cacheKey);
       if (!blobUrl) {
+        if (!ttsAudioUnlocked) {
+          unlockTtsAudio();
+        }
         setTtsStatus('Generating Voice...', 'busy');
+        if (showSpeaking) setPartnerSpeaking(true);
+        const controller = new AbortController();
+        activeTtsAbort = controller;
         const res = await fetch(apiUrl('/api/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1508,11 +1647,15 @@
             voice: chosenVoice,
             rate: chosenRate,
           }),
+          signal: controller.signal,
         });
+        if (activeTtsAbort === controller) activeTtsAbort = null;
+        if (reqId !== ttsRequestSeq) return;
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
         const blob = await res.blob();
+        if (reqId !== ttsRequestSeq) return;
         if (!blob || blob.size === 0) {
           throw new Error('Empty audio response');
         }
@@ -1526,22 +1669,41 @@
         ttsBlobCache.set(cacheKey, blobUrl);
       }
 
+      if (reqId !== ttsRequestSeq) return;
+
       setTtsStatus(`Playing ${getVoiceLabel(chosenVoice)}`, 'busy');
-      const audio = currentAudioEl || new Audio();
+      if (showSpeaking) setPartnerSpeaking(true);
+      const audio = getOrCreateSharedAudio();
+      audio.onended = null;
+      audio.onerror = null;
+      if (!audio.paused) audio.pause();
       audio.src = blobUrl;
-      audio.preload = 'auto';
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // ignore
+      }
       currentAudioEl = audio;
       audio.onended = () => {
         if (currentAudioEl === audio) currentAudioEl = null;
-        setTtsStatus('Voice Ready', 'ok');
+        if (reqId === ttsRequestSeq) {
+          setPartnerSpeaking(false);
+          setTtsStatus('Voice Ready', 'ok');
+        }
       };
       audio.onerror = () => {
         if (currentAudioEl === audio) currentAudioEl = null;
-        setTtsStatus('Audio Playback Error', 'warn');
+        if (reqId === ttsRequestSeq) {
+          setPartnerSpeaking(false);
+          setTtsStatus('Audio Playback Error', 'warn');
+        }
       };
       try {
         await audio.play();
+        ttsAudioUnlocked = true;
       } catch (playErr) {
+        if (reqId !== ttsRequestSeq) return;
+        setPartnerSpeaking(false);
         if (playErr && playErr.name === 'NotAllowedError') {
           setTtsStatus('Tap Replay to play audio', 'warn');
           return;
@@ -1549,13 +1711,40 @@
         throw playErr;
       }
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (reqId !== ttsRequestSeq) return;
       setTtsStatus('Device Voice', 'warn');
       // Only fall back to browser SpeechSynthesis when /api/tts fails
       if ('speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.rate = chosenRate;
-        utter.lang = 'en-US';
+        utter.lang = chosenVoice.startsWith('en-GB')
+          ? 'en-GB'
+          : chosenVoice.startsWith('en-IN')
+            ? 'en-IN'
+            : 'en-US';
+        activeSpeechUtterance = utter;
+        if (showSpeaking) setPartnerSpeaking(true);
+        utter.onstart = () => {
+          if (reqId === ttsRequestSeq && showSpeaking) setPartnerSpeaking(true);
+        };
+        utter.onend = () => {
+          if (activeSpeechUtterance === utter) activeSpeechUtterance = null;
+          if (reqId === ttsRequestSeq) {
+            setPartnerSpeaking(false);
+            setTtsStatus('Voice Ready', 'ok');
+          }
+        };
+        utter.onerror = () => {
+          if (activeSpeechUtterance === utter) activeSpeechUtterance = null;
+          if (reqId === ttsRequestSeq) {
+            setPartnerSpeaking(false);
+            setTtsStatus('Device Voice', 'warn');
+          }
+        };
         window.speechSynthesis.speak(utter);
+      } else {
+        setPartnerSpeaking(false);
       }
       console.warn('Neural TTS failed, used fallback:', err.message);
     }
@@ -1980,8 +2169,8 @@
       };
       secondaryBtn.textContent = 'Practice with Sarah';
       secondaryBtn.onclick = () => {
-        selectAvatar('sarah-coach');
-        switchView('roleplay');
+        selectAvatar('sarah-coach', { silent: true });
+        switchView('roleplay', { forceGreeting: true });
       };
     } else {
       const targetAvatarId = weakKey === 'vocabulary' ? 'alex-screener' : 'sarah-coach';
@@ -1994,8 +2183,8 @@
           state.memories[targetAv.id] = [memNote, ...mem].slice(0, 14);
           persistAll();
         }
-        selectAvatar(targetAv.id);
-        switchView('roleplay');
+        selectAvatar(targetAv.id, { silent: true });
+        switchView('roleplay', { forceGreeting: true });
       };
       secondaryBtn.textContent = 'Open Accent Lab';
       secondaryBtn.onclick = () => {
@@ -2273,6 +2462,8 @@
 
     $('autoSpeakCheckbox').checked = Boolean(state.settings.autoSpeak);
     $('listeningModeCheckbox').checked = Boolean(state.settings.listeningMode);
+    $('activeAvatarOnlineWrap')?.classList.toggle('is-speaking', isPartnerSpeaking);
+    $('partnerSpeakingBadge')?.classList.toggle('hidden', !isPartnerSpeaking);
   }
 
   function renderMemoryPanel() {
@@ -2317,6 +2508,7 @@
     persistAll();
     renderRoleplayAll();
     switchRoleplayPane('chat');
+    speakPartnerOpeningGreeting(newAv, { force: true });
   }
 
   function renderQuickPrompts() {
@@ -2550,12 +2742,16 @@
     }
   }
 
-  function selectAvatar(avatarId) {
+  function selectAvatar(avatarId, options = {}) {
+    const prevAvatarId = state.activeAvatarId;
     state.activeAvatarId = avatarId;
     persistAll();
     stopAllAudio();
     renderRoleplayAll();
     switchRoleplayPane('chat');
+    if (!options.silent && prevAvatarId !== avatarId) {
+      speakPartnerOpeningGreeting(getActiveAvatar(), { force: true });
+    }
   }
 
   async function toggleChatListening() {
@@ -2718,6 +2914,10 @@
     const audioDuration = state.pendingChatDurationSec;
     const hasAudio = Boolean(audioBlob && audioBlob.size > 0);
     if (!text && !hasAudio) return;
+
+    if (state.settings.autoSpeak || state.settings.listeningMode) {
+      unlockTtsAudio();
+    }
 
     const av = getActiveAvatar();
     const history = state.conversations[av.id] || [];
@@ -3672,25 +3872,31 @@
       },
     };
 
+    let createdNewAv = null;
     if (editId) {
       const idx = state.avatars.findIndex((a) => a.id === editId);
       if (idx !== -1) state.avatars[idx] = { ...state.avatars[idx], ...payload };
     } else {
-      const newAv = createAvatarDefaults(payload);
-      state.avatars.push(newAv);
-      state.conversations[newAv.id] = [makeAssistantMessage(newAv.openingLine)];
-      state.memories[newAv.id] = [...newAv.initialMemory];
-      state.activeAvatarId = newAv.id;
+      createdNewAv = createAvatarDefaults(payload);
+      state.avatars.push(createdNewAv);
+      state.conversations[createdNewAv.id] = [makeAssistantMessage(createdNewAv.openingLine)];
+      state.memories[createdNewAv.id] = [...createdNewAv.initialMemory];
+      state.activeAvatarId = createdNewAv.id;
     }
 
     persistAll();
     closeAvatarModal();
     renderRoleplayAll();
+    if (createdNewAv) {
+      switchRoleplayPane('chat');
+      speakPartnerOpeningGreeting(createdNewAv, { force: true });
+    }
   }
 
   function deleteEditedAvatar() {
     const editId = $('avatarEditId').value;
     if (!editId || state.avatars.length <= 1) return;
+    stopAllAudio();
     state.avatars = state.avatars.filter((a) => a.id !== editId);
     delete state.conversations[editId];
     delete state.memories[editId];
@@ -4053,6 +4259,9 @@
     $('autoSpeakCheckbox').addEventListener('change', (e) => {
       state.settings.autoSpeak = e.target.checked;
       persistAll();
+      if (!state.settings.autoSpeak) {
+        stopAllAudio();
+      }
     });
     $('listeningModeCheckbox').addEventListener('change', (e) => {
       state.settings.listeningMode = e.target.checked;
@@ -4083,6 +4292,8 @@
       persistAll();
       renderTranscript();
       renderCoachPanel();
+      switchRoleplayPane('chat');
+      speakPartnerOpeningGreeting(av, { force: true });
     });
 
     $('speakRewriteBtn').addEventListener('click', () => {
@@ -4177,11 +4388,14 @@
         localStorage.removeItem(k);
       }
       onboardingCtrl?.clearPersisted();
+      stopAllAudio();
+      hasEnteredSpeakSession = false;
+      lastAutoSpokenGreetingKey = '';
       initState();
       closeSettingsModal();
       renderRoleplayAll();
       renderHome();
-      switchView(state.settings.activeView || 'home');
+      switchView(state.settings.activeView || 'home', { silent: true });
       if (onboardingCtrl) onboardingCtrl.open(1);
     });
 
@@ -4223,7 +4437,7 @@
   renderRoleplayAll();
   switchRoleplayPane('chat');
   renderHome();
-  switchView(state.settings.activeView || 'home');
+  switchView(state.settings.activeView || 'home', { silent: true });
   bindEvents();
   checkSpeechSupport();
   checkServerHealth();

@@ -482,13 +482,21 @@
           <div class="avatar-banner">
             <div class="avatar-banner-top">
               <div class="avatar-banner-main">
-                <div class="avatar-online-wrap">
+                <div id="activeAvatarOnlineWrap" class="avatar-online-wrap">
                   <div id="activeAvatarBadge" class="avatar-badge">SR</div>
                   <span class="online-dot" aria-hidden="true"></span>
                 </div>
                 <div class="avatar-banner-copy">
                   <div class="avatar-title-row">
-                    <h2 id="activeAvatarTitle">Sarah • Verbo AI Coach</h2>
+                    <div class="avatar-title-group">
+                      <h2 id="activeAvatarTitle">Sarah • Verbo AI Coach</h2>
+                      <span id="partnerSpeakingBadge" class="partner-speaking-pill hidden" aria-live="polite">
+                        <span class="speaking-bars" aria-hidden="true">
+                          <span></span><span></span><span></span>
+                        </span>
+                        <span>Speaking</span>
+                      </span>
+                    </div>
                     <button id="editActiveAvatarBtn" class="btn btn-pill-subtle btn-xs" type="button">
                       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
                       <span>Edit Partner / Voice</span>

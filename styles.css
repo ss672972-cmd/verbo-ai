@@ -1168,6 +1168,29 @@ h3 {
   border-radius: 999px;
   background: var(--success);
   border: 2px solid var(--bg-elevated);
+  transition: background 0.2s ease;
+}
+
+.avatar-online-wrap.is-speaking .avatar-badge {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
+  animation: partnerAvatarPulse 1.6s ease-out infinite;
+}
+
+.avatar-online-wrap.is-speaking .online-dot {
+  background: var(--coral);
+  animation: coralPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes partnerAvatarPulse {
+  0% {
+    box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px rgba(13, 148, 136, 0.52);
+  }
+  70% {
+    box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 10px rgba(13, 148, 136, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px rgba(13, 148, 136, 0);
+  }
 }
 
 .avatar-banner-copy {
@@ -1181,6 +1204,68 @@ h3 {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.avatar-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.partner-speaking-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border: 1px solid rgba(13, 148, 136, 0.28);
+}
+
+[data-theme="dark"] .partner-speaking-pill {
+  color: #2dd4bf;
+  border-color: rgba(45, 212, 191, 0.35);
+}
+
+.speaking-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.speaking-bars span {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: speakingEqualizer 0.85s ease-in-out infinite;
+}
+
+.speaking-bars span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.speaking-bars span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes speakingEqualizer {
+  0%,
+  100% {
+    height: 3.5px;
+    opacity: 0.55;
+  }
+  50% {
+    height: 11px;
+    opacity: 1;
+  }
 }
 
 .avatar-title-row h2 {
