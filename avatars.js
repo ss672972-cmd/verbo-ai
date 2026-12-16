@@ -36,7 +36,7 @@
       role: 'Verbo AI Coach',
       subtitle: 'Voice-first fluency, pacing & natural phrasing coach',
       badge: 'SR',
-      accentColor: '#1d4ed8',
+      accentColor: '#0D9488',
       voice: 'en-US-AvaNeural',
       isStarter: true,
       scenarioPrompt:
@@ -67,7 +67,7 @@
       role: 'Job Interviewer',
       subtitle: 'STAR behavioral interviews & confident self-intros',
       badge: 'AX',
-      accentColor: '#4f46e5',
+      accentColor: '#0F766E',
       voice: 'en-US-AndrewNeural',
       isStarter: true,
       scenarioPrompt:
@@ -407,7 +407,7 @@
       role: 'Custom Practice Coach',
       subtitle: 'Custom voice roleplay scenario',
       badge: 'NP',
-      accentColor: '#2563eb',
+      accentColor: '#0D9488',
       voice: 'en-US-AvaNeural',
       isStarter: false,
       scenarioPrompt:

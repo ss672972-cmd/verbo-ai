@@ -206,7 +206,9 @@
     delete state.settings.geminiModel;
 
     for (const av of state.avatars) {
-      if (av.accentColor === '#7c3aed') av.accentColor = '#1d4ed8';
+      if (av.accentColor === '#7c3aed' || av.accentColor === '#1d4ed8' || av.accentColor === '#4f46e5' || av.accentColor === '#2563eb') {
+        av.accentColor = '#0d9488';
+      }
     }
 
     const loadedOnboarding = loadJson(STORAGE_KEYS.onboarding, {}) || {};
@@ -2148,15 +2150,15 @@
 
   function renderAvatarPortrait(el, av) {
     if (!el || !av) return;
-    const bg = av.accentColor || '#1d4ed8';
+    const bg = av.accentColor || '#0d9488';
     const palettes = {
-      'sarah-coach': { skin: '#f5d0b5', hair: '#27201e', shirt: '#1e3a8a', hairBack: '<path d="M9 17c0-6 4-10 11-10s11 4 11 10v10H9V17Z" fill="#27201e"/>' },
-      'alex-screener': { skin: '#e9c2a6', hair: '#1e293b', shirt: '#312e81', hairBack: '' },
-      'emily-client': { skin: '#fae0cb', hair: '#7c2d12', shirt: '#0f766e', hairBack: '<path d="M10 16c0-5.5 4-9.5 10-9.5s10 4 10 9.5v8H10v-8Z" fill="#7c2d12"/>' },
-      'dr-mehta': { skin: '#d7a27d', hair: '#18181b', shirt: '#0369a1', hairBack: '<path d="M10 16c0-5.5 4-9 10-9s10 3.5 10 9v9H10v-9Z" fill="#18181b"/>' },
-      'rohan-partner': { skin: '#cfa07a', hair: '#111827', shirt: '#b45309', hairBack: '' },
+      'sarah-coach': { skin: '#f5d0b5', hair: '#27201e', shirt: '#0f766e', hairBack: '<path d="M9 17c0-6 4-10 11-10s11 4 11 10v10H9V17Z" fill="#27201e"/>' },
+      'alex-screener': { skin: '#e9c2a6', hair: '#1e293b', shirt: '#115e59', hairBack: '' },
+      'emily-client': { skin: '#fae0cb', hair: '#7c2d12', shirt: '#0d9488', hairBack: '<path d="M10 16c0-5.5 4-9.5 10-9.5s10 4 10 9.5v8H10v-8Z" fill="#7c2d12"/>' },
+      'dr-mehta': { skin: '#d7a27d', hair: '#18181b', shirt: '#0f766e', hairBack: '<path d="M10 16c0-5.5 4-9 10-9s10 3.5 10 9v9H10v-9Z" fill="#18181b"/>' },
+      'rohan-partner': { skin: '#cfa07a', hair: '#111827', shirt: '#c2410c', hairBack: '' },
     };
-    const p = palettes[av.id] || { skin: '#eccbb2', hair: '#1f2937', shirt: '#334155', hairBack: '' };
+    const p = palettes[av.id] || { skin: '#eccbb2', hair: '#1f2937', shirt: '#0f766e', hairBack: '' };
     el.style.background = 'var(--bg-surface)';
     el.innerHTML =
       `<svg viewBox="0 0 40 40" aria-hidden="true">` +
@@ -2168,13 +2170,21 @@
       `</svg>`;
   }
 
+  function getVoiceAccentCode(voiceId) {
+    const v = String(voiceId || '');
+    if (v.startsWith('en-GB')) return 'UK';
+    if (v.startsWith('en-IN')) return 'IN';
+    return 'US';
+  }
+
   function renderAvatarList() {
     const container = $('avatarList');
     container.innerHTML = '';
 
     for (const av of state.avatars) {
+      const isActive = av.id === state.activeAvatarId;
       const card = document.createElement('div');
-      card.className = `avatar-card${av.id === state.activeAvatarId ? ' active' : ''}`;
+      card.className = `avatar-card${isActive ? ' active' : ''}`;
       card.setAttribute('role', 'button');
       card.tabIndex = 0;
 
@@ -2184,19 +2194,37 @@
 
       const info = document.createElement('div');
       info.className = 'avatar-card-info';
-      const nameEl = document.createElement('div');
+      const nameRow = document.createElement('div');
+      nameRow.className = 'avatar-card-name-row';
+
+      const nameEl = document.createElement('span');
       nameEl.className = 'avatar-card-name';
       nameEl.textContent = av.name;
+      nameRow.appendChild(nameEl);
+
+      const accentTag = document.createElement('span');
+      accentTag.className = 'partner-accent-tag';
+      accentTag.textContent = getVoiceAccentCode(av.voice);
+      nameRow.appendChild(accentTag);
+
+      if (isActive) {
+        const activePill = document.createElement('span');
+        activePill.className = 'partner-active-pill';
+        activePill.textContent = 'Active';
+        nameRow.appendChild(activePill);
+      }
+
       const roleEl = document.createElement('div');
       roleEl.className = 'avatar-card-role';
-      roleEl.textContent = `${av.role} · ${getVoiceLabel(av.voice)}`;
-      info.appendChild(nameEl);
+      roleEl.textContent = av.role || av.subtitle || 'Speaking Partner';
+      info.appendChild(nameRow);
       info.appendChild(roleEl);
 
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
       editBtn.className = 'btn btn-ghost btn-xs';
       editBtn.title = `Edit ${av.name}`;
+      editBtn.setAttribute('aria-label', `Edit ${av.name}`);
       editBtn.innerHTML =
         '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
       editBtn.addEventListener('click', (e) => {
@@ -2225,7 +2253,7 @@
     const badge = $('activeAvatarBadge');
     renderAvatarPortrait(badge, av);
 
-    $('activeAvatarTitle').textContent = `${av.name} — ${av.role}`;
+    $('activeAvatarTitle').textContent = `${av.name} • ${av.role}`;
     $('activeAvatarSubtitle').textContent = av.subtitle || av.personalityTraits || '';
 
     const chips = $('activeSlidersSummary');
@@ -2268,7 +2296,7 @@
       role: shortTitle,
       subtitle: 'Custom real-world practice scenario',
       badge: 'SC',
-      accentColor: '#ea580c',
+      accentColor: '#ff6b4a',
       voice: state.settings.rewriteVoice || 'en-US-AvaNeural',
       isStarter: false,
       scenarioPrompt: `Roleplay this exact scenario with the user: ${scenario}. Stay in character, ask realistic follow-up questions, and give direct speaking feedback.`,
@@ -2370,23 +2398,6 @@
         meta.appendChild(pill);
       }
 
-      if (msg.role === 'assistant') {
-        const speakBtn = document.createElement('button');
-        speakBtn.type = 'button';
-        speakBtn.className = 'btn btn-ghost btn-xs';
-        speakBtn.innerHTML =
-          '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg><span>Replay</span>';
-        speakBtn.addEventListener('click', () => playNeuralTTS(msg.text, av.voice, av.sliders.speakingSpeed));
-        meta.appendChild(speakBtn);
-
-        const slowBtn = document.createElement('button');
-        slowBtn.type = 'button';
-        slowBtn.className = 'btn btn-ghost btn-xs';
-        slowBtn.textContent = '0.85x Slow';
-        slowBtn.addEventListener('click', () => playNeuralTTS(msg.text, av.voice, 0.85));
-        meta.appendChild(slowBtn);
-      }
-
       row.appendChild(meta);
 
       // Listening Practice Mode hides unread assistant text until revealed or user replies
@@ -2405,13 +2416,43 @@
           persistAll();
           renderTranscript();
         });
+        const replayBtn = document.createElement('button');
+        replayBtn.type = 'button';
+        replayBtn.className = 'msg-action-pill';
+        replayBtn.textContent = '▶ Replay';
+        replayBtn.addEventListener('click', () => playNeuralTTS(msg.text, av.voice, av.sliders.speakingSpeed));
         maskedBox.appendChild(label);
+        maskedBox.appendChild(replayBtn);
         maskedBox.appendChild(revealBtn);
         row.appendChild(maskedBox);
       } else {
         const bubble = document.createElement('div');
         bubble.className = 'msg-bubble';
-        bubble.textContent = msg.text;
+        const textNode = document.createElement('div');
+        textNode.textContent = msg.text;
+        bubble.appendChild(textNode);
+
+        if (msg.role === 'assistant') {
+          const actions = document.createElement('div');
+          actions.className = 'msg-bubble-actions';
+
+          const speakBtn = document.createElement('button');
+          speakBtn.type = 'button';
+          speakBtn.className = 'msg-action-pill';
+          speakBtn.textContent = '▶ Replay';
+          speakBtn.addEventListener('click', () => playNeuralTTS(msg.text, av.voice, av.sliders.speakingSpeed));
+
+          const slowBtn = document.createElement('button');
+          slowBtn.type = 'button';
+          slowBtn.className = 'msg-action-pill';
+          slowBtn.textContent = '0.85x Slow';
+          slowBtn.addEventListener('click', () => playNeuralTTS(msg.text, av.voice, 0.85));
+
+          actions.appendChild(speakBtn);
+          actions.appendChild(slowBtn);
+          bubble.appendChild(actions);
+        }
+
         row.appendChild(bubble);
       }
 
@@ -3383,8 +3424,8 @@
       <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Speaking Band Trend">
         <defs>
           <linearGradient id="bandAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#1d4ed8" stop-opacity="0.22" />
-            <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0.02" />
+            <stop offset="0%" stop-color="#0d9488" stop-opacity="0.22" />
+            <stop offset="100%" stop-color="#0d9488" stop-opacity="0.02" />
           </linearGradient>
         </defs>
         ${yTicks}
@@ -3584,7 +3625,7 @@
     $('avatarNameInput').value = isEdit ? target.name : '';
     $('avatarRoleInput').value = isEdit ? target.role : '';
     $('avatarSubtitleInput').value = isEdit ? (target.subtitle || '') : '';
-    $('avatarColorInput').value = target.accentColor || '#1d4ed8';
+    $('avatarColorInput').value = target.accentColor || '#0d9488';
     $('avatarScenarioInput').value = target.scenarioPrompt || '';
     $('avatarTraitsInput').value = target.personalityTraits || '';
     $('avatarOpeningInput').value = target.openingLine || '';
@@ -3616,7 +3657,7 @@
       role,
       subtitle: $('avatarSubtitleInput').value.trim() || role,
       badge: makeBadge(name),
-      accentColor: $('avatarColorInput').value || '#1d4ed8',
+      accentColor: $('avatarColorInput').value || '#0d9488',
       voice: $('avatarVoiceSelect').value || 'en-US-AvaNeural',
       scenarioPrompt: $('avatarScenarioInput').value.trim(),
       personalityTraits: $('avatarTraitsInput').value.trim(),
@@ -4110,6 +4151,10 @@
     }
     document.querySelectorAll('#mobileRoleplayTabs .mobile-subtab').forEach((btn) => {
       btn.addEventListener('click', () => switchRoleplayPane(btn.dataset.pane));
+    });
+    $('coachGoToChatBtn')?.addEventListener('click', () => {
+      switchRoleplayPane('chat');
+      $('micBtn')?.focus();
     });
 
     // Modals

@@ -616,11 +616,11 @@ def _legal_page(title: str, body_html: str) -> HTMLResponse:
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{title} — Verbo AI</title>
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f6f5f1; color: #111827; margin: 0; padding: 32px 16px; line-height: 1.6; }}
-    main {{ max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 28px; }}
+    body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px 16px; line-height: 1.6; }}
+    main {{ max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; }}
     h1 {{ margin-top: 0; font-size: 24px; }}
     h2 {{ font-size: 17px; margin-top: 22px; }}
-    a {{ color: #1d4ed8; }}
+    a {{ color: #0d9488; }}
   </style>
 </head>
 <body>

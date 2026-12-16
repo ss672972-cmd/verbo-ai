@@ -232,8 +232,8 @@
       <svg class="sf-growth-svg" viewBox="0 0 340 190" aria-label="30-Day Fluency Growth Chart">
         <defs>
           <linearGradient id="sfAiAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#6C47FF" stop-opacity="0.24" />
-            <stop offset="100%" stop-color="#6C47FF" stop-opacity="0.01" />
+            <stop offset="0%" stop-color="#0D9488" stop-opacity="0.24" />
+            <stop offset="100%" stop-color="#0D9488" stop-opacity="0.01" />
           </linearGradient>
           <filter id="sfIndigoGlow" x="-20%" y="-20%" width="140%" height="140%">
             <feGaussianBlur stdDeviation="3" result="blur" />
@@ -253,16 +253,16 @@
 
         <!-- With App AI area & glowing upward curve -->
         <path class="sf-curve-area" d="M 36 136 C 110 126, 175 74, 306 30 L 306 142 L 36 142 Z" fill="url(#sfAiAreaGrad)" />
-        <path class="sf-curve-ai" d="M 36 136 C 110 126, 175 74, 306 30" fill="none" stroke="#6C47FF" stroke-width="4" stroke-linecap="round" filter="url(#sfIndigoGlow)" />
+        <path class="sf-curve-ai" d="M 36 136 C 110 126, 175 74, 306 30" fill="none" stroke="#0D9488" stroke-width="4" stroke-linecap="round" filter="url(#sfIndigoGlow)" />
 
         <!-- Milestone markers -->
-        <circle class="sf-m-dot sf-m-1" cx="36" cy="136" r="5" fill="#FFFFFF" stroke="#6C47FF" stroke-width="3" />
-        <circle class="sf-m-dot sf-m-2" cx="172" cy="83" r="5.5" fill="#FFFFFF" stroke="#6C47FF" stroke-width="3" />
+        <circle class="sf-m-dot sf-m-1" cx="36" cy="136" r="5" fill="#FFFFFF" stroke="#0D9488" stroke-width="3" />
+        <circle class="sf-m-dot sf-m-2" cx="172" cy="83" r="5.5" fill="#FFFFFF" stroke="#0D9488" stroke-width="3" />
         <circle class="sf-m-dot sf-m-3" cx="306" cy="30" r="6.5" fill="#10B981" stroke="#FFFFFF" stroke-width="2.5" />
 
         <g class="sf-m-label sf-m-2">
-          <rect x="122" y="50" width="100" height="22" rx="11" fill="#EEF2FF" />
-          <text x="172" y="65" text-anchor="middle" fill="#6C47FF" font-size="10.5" font-weight="700">Faster Flow</text>
+          <rect x="122" y="50" width="100" height="22" rx="11" fill="#CCFBF1" />
+          <text x="172" y="65" text-anchor="middle" fill="#0F766E" font-size="10.5" font-weight="700">Faster Flow</text>
         </g>
 
         <g class="sf-m-label sf-m-3">
@@ -279,7 +279,7 @@
     return wrap;
   }
 
-  function ScoreRing({ label, value, color = '#6C47FF', delayMs = 0 }) {
+  function ScoreRing({ label, value, color = '#0D9488', delayMs = 0 }) {
     const card = document.createElement('div');
     card.className = 'sf-score-ring-card';
     const pct = Math.max(0, Math.min(100, Number(value) || 0));
@@ -1067,9 +1067,9 @@
           </div>
         `;
         const grid = body.querySelector('#sfScoreRingsGrid');
-        grid.appendChild(ScoreRing({ label: 'Fluency', value: score.pillars.fluency, color: '#6C47FF', delayMs: 0 }));
+        grid.appendChild(ScoreRing({ label: 'Fluency', value: score.pillars.fluency, color: '#0D9488', delayMs: 0 }));
         grid.appendChild(ScoreRing({ label: 'Pronunciation', value: score.pillars.pronunciation, color: '#10B981', delayMs: 90 }));
-        grid.appendChild(ScoreRing({ label: 'Vocabulary', value: score.pillars.vocabulary, color: '#6C47FF', delayMs: 180 }));
+        grid.appendChild(ScoreRing({ label: 'Vocabulary', value: score.pillars.vocabulary, color: '#FF6B4A', delayMs: 180 }));
         grid.appendChild(ScoreRing({ label: 'Grammar', value: score.pillars.grammar, color: '#10B981', delayMs: 270 }));
 
         body.appendChild(createContinueFooter('Build My Personal Plan', true, () => goToStep(9, 'forward')));
