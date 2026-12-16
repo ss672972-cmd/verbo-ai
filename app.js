@@ -55,6 +55,7 @@
     activeView: 'home',
     practiceMode: 'auto',
     autoSpeak: true,
+    playbackSpeed: 1.0,
     autoMemory: true,
     listeningMode: false,
     rewriteVoice: 'en-US-AvaNeural',
@@ -308,6 +309,9 @@
     document.documentElement.setAttribute('data-theme', theme);
     if ($('profileRowThemeVal')) {
       $('profileRowThemeVal').textContent = theme === 'dark' ? 'Dark theme' : 'Light theme';
+    }
+    if ($('profileThemeToggle')) {
+      $('profileThemeToggle').checked = theme === 'dark';
     }
   }
 
@@ -901,115 +905,145 @@
     }
   }
 
+  let authModalMode = 'signin';
+
+  function readOnboardingDataSafe() {
+    try {
+      const raw = localStorage.getItem('verbo_onboarding_data');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeOnboardingDataSafe(nextObj) {
+    try {
+      localStorage.setItem('verbo_onboarding_data', JSON.stringify(nextObj || {}));
+    } catch {
+      // ignore
+    }
+  }
+
+  function inferTargetLevel(levelStr) {
+    const s = String(levelStr || '');
+    if (/beginner/i.test(s)) return 'Intermediate (B1)';
+    if (/upper-intermediate|\bb2\b/i.test(s)) return 'Advanced (C1)';
+    if (/advanced|\bc1\b|\bc2\b/i.test(s)) return 'C2 Mastery';
+    return 'Upper-Intermediate (B2)';
+  }
+
+  function updateOnboardingPreferences(patch) {
+    const current = readOnboardingDataSafe();
+    const nextLevel = patch.level !== undefined ? patch.level : (current.level || state.learnerProfile?.level || DEFAULT_LEARNER_PROFILE.level);
+    const nextGoal = patch.goal !== undefined ? patch.goal : (current.goal || state.learnerProfile?.goal || DEFAULT_LEARNER_PROFILE.goal);
+    const nextDaily = patch.dailyCommitment !== undefined ? patch.dailyCommitment : (current.dailyCommitment || '10 min/day');
+    const updated = {
+      ...current,
+      goal: nextGoal,
+      level: nextLevel,
+      targetLevel: inferTargetLevel(nextLevel),
+      dailyCommitment: nextDaily,
+    };
+    writeOnboardingDataSafe(updated);
+    state.learnerProfile = {
+      ...DEFAULT_LEARNER_PROFILE,
+      ...(state.learnerProfile || {}),
+      goal: nextGoal,
+      level: nextLevel,
+      welcomed: true,
+    };
+    persistAll();
+    renderHome();
+    renderProfileView();
+    const savedTag = $('profilePlanSavedTag');
+    if (savedTag) {
+      savedTag.classList.remove('hidden');
+      clearTimeout(savedTag._hideTimer);
+      savedTag._hideTimer = setTimeout(() => savedTag.classList.add('hidden'), 1600);
+    }
+    if (state.authUser) {
+      pushCloudState();
+    }
+  }
+
+  function shortLevelCode(levelStr) {
+    const s = String(levelStr || '');
+    if (/beginner/i.test(s)) return 'A1–A2';
+    if (/upper-intermediate|\bb2\b/i.test(s)) return 'B2';
+    if (/advanced|\bc1\b|\bc2\b/i.test(s)) return 'C1';
+    return 'B1';
+  }
+
   function renderProfileView() {
     if (!$('viewProfile')) return;
-    const name = displayLearnerName();
-    const initial = name && name !== 'You' ? name.charAt(0).toUpperCase() : 'V';
+    const rawName = String(state.learnerProfile?.name || state.authUser?.full_name || '').trim();
     const email = String(state.authUser?.email || state.learnerProfile?.email || '').trim();
     const isSignedIn = Boolean(state.authUser);
 
-    if ($('profileViewAvatar')) $('profileViewAvatar').textContent = initial;
-    if ($('profileViewName')) $('profileViewName').textContent = name !== 'You' ? name : 'Verbo Learner';
-    if ($('profileViewEmail')) $('profileViewEmail').textContent = email || 'Local guest profile';
+    const displayName = rawName && rawName !== 'You' && rawName !== 'Verbo Learner'
+      ? rawName
+      : isSignedIn
+        ? (email ? email.split('@')[0] : 'Verbo Speaker')
+        : 'Guest Speaker';
+    const initial = isSignedIn
+      ? displayName.charAt(0).toUpperCase()
+      : (rawName && rawName !== 'You' ? rawName.charAt(0).toUpperCase() : 'G');
 
-    if ($('profileViewAuthBadge')) {
-      if (isSignedIn) {
-        const prov = String(state.authUser?.provider || '').toLowerCase();
-        const provLabel = prov === 'google' ? 'Google' : prov === 'apple' ? 'Apple' : 'Email';
-        $('profileViewAuthBadge').textContent = `Signed in via ${provLabel} · Cloud Backup Active`;
-      } else {
-        $('profileViewAuthBadge').textContent = 'Guest on this device';
-      }
+    if ($('profileViewAvatar')) $('profileViewAvatar').textContent = initial;
+    $('profileAvatarRing')?.classList.toggle('is-synced', isSignedIn);
+    if ($('profileViewName')) $('profileViewName').textContent = displayName;
+    $('profileSyncedBadge')?.classList.toggle('hidden', !isSignedIn);
+    $('profileInlineNameEditBtn')?.classList.toggle('hidden', !isSignedIn);
+    if (!isSignedIn) $('profileInlineNameForm')?.classList.add('hidden');
+
+    if ($('profileViewEmail')) {
+      $('profileViewEmail').textContent = isSignedIn
+        ? (email || 'Signed in')
+        : 'Sign in to sync your streaks, scores, and partner memory across devices';
     }
+    $('profileGuestCtaWrap')?.classList.toggle('hidden', isSignedIn);
 
     const summary = computeScoreSummary(state.sessions);
-    if ($('profileViewStreakNum')) {
-      $('profileViewStreakNum').textContent = `${summary.streak.currentStreak} day${summary.streak.currentStreak === 1 ? '' : 's'}`;
+    const onboardingData = readOnboardingDataSafe();
+    const activeGoal = String(onboardingData?.goal || state.learnerProfile?.goal || DEFAULT_LEARNER_PROFILE.goal);
+    const activeLevel = String(onboardingData?.level || state.learnerProfile?.level || DEFAULT_LEARNER_PROFILE.level);
+    const activeDaily = String(onboardingData?.dailyCommitment || '10 min/day');
+
+    if ($('profileStatStreak')) {
+      $('profileStatStreak').textContent = `${summary.streak.currentStreak} day${summary.streak.currentStreak === 1 ? '' : 's'}`;
     }
-    if ($('profileViewStreakBest')) {
-      $('profileViewStreakBest').textContent = `Best: ${summary.streak.bestStreak}d`;
+    if ($('profileStatSessions')) {
+      $('profileStatSessions').textContent = `${summary.list.length} check${summary.list.length === 1 ? '' : 's'}`;
+    }
+    const bandVal = summary.latestBand !== null
+      ? Number(summary.latestBand).toFixed(1)
+      : onboardingData?.baselineScore?.band && !onboardingData.baselineScore.skipped
+        ? String(onboardingData.baselineScore.band)
+        : '--';
+    if ($('profileStatBandLevel')) {
+      $('profileStatBandLevel').textContent = `${shortLevelCode(activeLevel)} • ${bandVal}`;
     }
 
-    const isPro = state.quota?.tier === 'pro';
-    if ($('profileProPill')) $('profileProPill').textContent = isPro ? 'ACTIVE' : 'PRO';
-    if ($('profileMembershipSub')) {
-      $('profileMembershipSub').textContent = isPro
-        ? 'Unlimited 60s speaking checks, personalized speaking plans, and full clarity drills active.'
-        : 'Unlock unlimited 60s speaking checks, personalized speaking plans, and full clarity drills.';
-    }
-    if ($('profileQuotaNote')) {
-      $('profileQuotaNote').textContent = isPro
-        ? 'Unlimited daily turns active'
-        : state.quota
-          ? `${state.quota.remaining}/${state.quota.limit} daily turns remaining today`
-          : 'Free daily checks active';
-    }
-    if ($('profileUpgradeBtn')) {
-      $('profileUpgradeBtn').textContent = isPro ? 'Manage Plan' : 'Upgrade to Pro';
-    }
-    $('profileWatchAdBtn')?.classList.toggle('hidden', isPro || !state.billing?.rewardAdsEnabled);
+    if ($('profileGoalSelect')) $('profileGoalSelect').value = activeGoal;
+    if ($('profileLevelSelect')) $('profileLevelSelect').value = activeLevel;
+    document.querySelectorAll('#profileDailyPills .profile-choice-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.daily === activeDaily);
+    });
 
-    if ($('profileBandScore')) {
-      $('profileBandScore').textContent = summary.latestBand !== null ? Number(summary.latestBand).toFixed(1) : '--';
-    }
-    const arc = $('profileBandArcFill');
-    if (arc) {
-      if (summary.latestBand !== null) {
-        const ratio = Math.max(0.08, Math.min(1, (Number(summary.latestBand) - 4.0) / 5.0));
-        arc.style.strokeDashoffset = (169.65 * (1 - ratio)).toFixed(1);
-      } else {
-        arc.style.strokeDashoffset = '169.65';
-      }
-    }
-
-    if ($('profileBandVerdict')) {
-      $('profileBandVerdict').textContent =
-        summary.bandSessions.length > 0
-          ? `Based on ${summary.bandSessions.length} scored turn${summary.bandSessions.length === 1 ? '' : 's'}. Practice 60s daily to raise your Band.`
-          : 'Complete a 60s Speaking Check to measure your baseline Band.';
-    }
-    if ($('profileTurnsCount')) {
-      $('profileTurnsCount').textContent = `${summary.list.length} turn${summary.list.length === 1 ? '' : 's'}`;
-    }
-    if ($('profileWpmStat')) {
-      $('profileWpmStat').textContent = summary.avgWpm !== null ? `${summary.avgWpm} WPM` : '-- WPM';
-    }
-    if ($('profileFillerStat')) {
-      $('profileFillerStat').textContent = summary.avgFillers !== null ? `${summary.avgFillers} fillers` : '-- fillers';
-    }
-
-    applyPillarBars(
-      [
-        ['fluency', 'profilePillarFluencyVal', 'profilePillarFluencyBar'],
-        ['pronunciation', 'profilePillarPronVal', 'profilePillarPronBar'],
-        ['grammar', 'profilePillarGrammarVal', 'profilePillarGrammarBar'],
-        ['vocabulary', 'profilePillarVocabVal', 'profilePillarVocabBar'],
-      ],
-      summary.pillarAvgs
-    );
-
-    if ($('profilePlanGoal')) {
-      $('profilePlanGoal').textContent = String(state.learnerProfile?.goal || DEFAULT_LEARNER_PROFILE.goal);
-    }
-    if ($('profilePlanLevel')) {
-      $('profilePlanLevel').textContent = String(state.learnerProfile?.level || DEFAULT_LEARNER_PROFILE.level);
-    }
-    if ($('profilePlanLang')) {
-      $('profilePlanLang').textContent = state.learnerProfile?.nativeLang || 'English only';
-    }
-    renderWeekStrip($('profileWeekStrip'), summary.streak.last7);
-
-    if ($('profileRowAccountTitle')) {
-      $('profileRowAccountTitle').textContent = isSignedIn ? 'Sync Cloud Backup' : 'Sign In & Cloud Backup';
-    }
-    if ($('profileRowAccountSub')) {
-      $('profileRowAccountSub').textContent = isSignedIn
-        ? `Signed in as ${email} · Tap to sync now`
-        : 'Save your Band score and streak across devices';
+    if ($('profileThemeToggle')) {
+      $('profileThemeToggle').checked = state.settings.theme === 'dark';
     }
     if ($('profileRowThemeVal')) {
       $('profileRowThemeVal').textContent = state.settings.theme === 'dark' ? 'Dark theme' : 'Light theme';
     }
+    if ($('profileAutoSpeakToggle')) {
+      $('profileAutoSpeakToggle').checked = Boolean(state.settings.autoSpeak);
+    }
+    const curSpeed = Number(state.settings.playbackSpeed) === 0.85 ? '0.85' : '1';
+    document.querySelectorAll('#profileSpeedPills .profile-speed-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.speed === curSpeed);
+    });
+
     $('profileSignOutBtn')?.classList.toggle('hidden', !isSignedIn);
     $('profileDeleteAccountBtn')?.classList.toggle('hidden', !isSignedIn);
   }
@@ -1019,6 +1053,30 @@
     return Boolean(ov && !ov.classList.contains('hidden'));
   }
 
+  function setAuthMode(mode) {
+    authModalMode = mode === 'signup' ? 'signup' : 'signin';
+    document.querySelectorAll('#authModeTabs .auth-mode-tab').forEach((btn) => {
+      const isAct = btn.dataset.authMode === authModalMode;
+      btn.classList.toggle('active', isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    if ($('authLoginHeading')) {
+      $('authLoginHeading').textContent =
+        authModalMode === 'signup' ? 'Save your speaking progress' : 'Welcome back to Verbo AI';
+    }
+    if ($('authSubmitLabel')) {
+      $('authSubmitLabel').textContent =
+        authModalMode === 'signup' ? 'Create Free Account' : 'Sign In';
+    }
+    if ($('loginPasswordInput')) {
+      $('loginPasswordInput').setAttribute(
+        'autocomplete',
+        authModalMode === 'signup' ? 'new-password' : 'current-password'
+      );
+    }
+    setAuthStatus('');
+  }
+
   function setAuthStep(step) {
     const target = ['welcome', 'setup', 'login'].includes(step) ? step : 'welcome';
     state.authStep = target;
@@ -1026,9 +1084,14 @@
     $('authStepSetup')?.classList.toggle('hidden', target !== 'setup');
     $('authStepLogin')?.classList.toggle('hidden', target !== 'login');
 
+    $('authHeaderBrand')?.classList.toggle('hidden', target !== 'login');
+    $('authStepDots')?.classList.toggle('hidden', target === 'login');
+
     const closeBtn = $('closeAuthModalBtn');
     if (closeBtn) {
-      const canDismiss = Boolean(state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen());
+      const canDismiss = Boolean(
+        target === 'login' || state.learnerProfile?.welcomed || state.authUser || isOnboardingOverlayOpen()
+      );
       closeBtn.classList.toggle('hidden', !canDismiss);
     }
 
@@ -1044,6 +1107,7 @@
         continueBtn.textContent = state.authUser || state.learnerProfile?.welcomed ? 'Save Changes' : 'Continue';
       }
     } else if (target === 'login') {
+      setAuthMode(authModalMode);
       const loginEmail = $('loginEmailInput');
       if (loginEmail && !loginEmail.value.trim() && state.learnerProfile?.email) {
         loginEmail.value = state.learnerProfile.email;
@@ -1051,12 +1115,14 @@
     }
   }
 
-  function openAuthModal(step = 'welcome') {
+  function openAuthModal(step = 'welcome', mode = 'signin') {
     const modal = $('authWelcomeModal');
     if (!modal) return;
     setAuthStatus('');
     setSetupStatus('');
     $('otpVerifyRow')?.classList.add('hidden');
+    $('otpFallbackBox')?.classList.add('hidden');
+    if (step === 'login') authModalMode = mode === 'signup' ? 'signup' : 'signin';
     setAuthStep(step);
     modal.classList.remove('hidden');
   }
@@ -1203,6 +1269,18 @@
       if (onboardingCtrl) onboardingCtrl.open(2);
       return;
     }
+    if (onboardingCtrl?.isCompleted() || state.learnerProfile?.welcomed || state.authStep === 'login') {
+      state.learnerProfile = {
+        ...DEFAULT_LEARNER_PROFILE,
+        ...(state.learnerProfile || {}),
+        welcomed: true,
+      };
+      markOnboardingDoneFromAuth();
+      persistAll();
+      closeAuthModal();
+      renderProfileView();
+      return;
+    }
     if (state.authStep === 'setup') {
       const valid = validateSetupFields();
       if (!valid) return;
@@ -1226,6 +1304,104 @@
     closeAuthModal();
     if (firstTime && state.onboarding?.status !== 'completed') {
       switchView('impromptu');
+    }
+  }
+
+  async function submitEmailPasswordAuth(e) {
+    e.preventDefault();
+    const email = $('loginEmailInput')?.value?.trim() || '';
+    const password = $('loginPasswordInput')?.value || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      setAuthStatus('Please enter a valid email address.', true);
+      $('loginEmailInput')?.focus();
+      return;
+    }
+    if (password.length < 6) {
+      setAuthStatus('Password must be at least 6 characters.', true);
+      $('loginPasswordInput')?.focus();
+      return;
+    }
+    if (!state.supabase?.enabled || !state.supabase?.url || !state.supabase?.anonKey) {
+      setAuthStatus(
+        'Cloud sign-in is unavailable in preview mode. Tap "Continue as Guest" to practice now.',
+        false
+      );
+      return;
+    }
+
+    const submitBtn = $('authPrimarySubmitBtn');
+    const spinner = $('authSubmitSpinner');
+    if (submitBtn) submitBtn.disabled = true;
+    spinner?.classList.remove('hidden');
+    setAuthStatus(authModalMode === 'signup' ? 'Creating your account...' : 'Signing in...');
+
+    try {
+      const endpoint =
+        authModalMode === 'signup'
+          ? `${state.supabase.url}/auth/v1/signup`
+          : `${state.supabase.url}/auth/v1/token?grant_type=password`;
+      const payload =
+        authModalMode === 'signup'
+          ? {
+              email,
+              password,
+              data: { full_name: state.learnerProfile?.name || '' },
+            }
+          : { email, password };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: state.supabase.anonKey,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data?.error_description || data?.msg || data?.message || `HTTP ${res.status}`;
+        throw new Error(msg);
+      }
+
+      if (data.access_token) {
+        state.authToken = data.access_token;
+        try {
+          localStorage.setItem(STORAGE_KEYS.authToken, data.access_token);
+        } catch {
+          // ignore
+        }
+        const onboardingData = readOnboardingDataSafe();
+        state.authUser = {
+          id: data.user?.id || '',
+          email: data.user?.email || email,
+          full_name: data.user?.user_metadata?.full_name || state.learnerProfile?.name || '',
+          provider: 'email',
+        };
+        state.learnerProfile = {
+          ...DEFAULT_LEARNER_PROFILE,
+          ...(state.learnerProfile || {}),
+          welcomed: true,
+          email: state.authUser.email,
+          name: state.learnerProfile?.name || state.authUser.full_name || '',
+          goal: onboardingData.goal || state.learnerProfile?.goal || DEFAULT_LEARNER_PROFILE.goal,
+          level: onboardingData.level || state.learnerProfile?.level || DEFAULT_LEARNER_PROFILE.level,
+        };
+        markOnboardingDoneFromAuth();
+        persistAll();
+        closeAuthModal();
+        await checkServerHealth();
+        await pushCloudState();
+        renderHome();
+        renderProfileView();
+      } else {
+        setAuthStatus('Account created! Check your inbox to confirm your email, then sign in.');
+        setAuthMode('signin');
+      }
+    } catch (err) {
+      setAuthStatus(err.message || 'Authentication failed. Please try again.', true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+      spinner?.classList.add('hidden');
     }
   }
 
@@ -4008,22 +4184,18 @@
     }
     state.learnerProfile = {
       ...DEFAULT_LEARNER_PROFILE,
-      welcomed: false,
-      name: '',
+      ...(state.learnerProfile || {}),
+      welcomed: true,
       email: '',
     };
-    onboardingCtrl?.clearPersisted();
     persistAll();
-    if ($('learnerNameInput')) $('learnerNameInput').value = '';
-    if ($('learnerEmailInput')) $('learnerEmailInput').value = '';
     if ($('loginEmailInput')) $('loginEmailInput').value = '';
+    if ($('loginPasswordInput')) $('loginPasswordInput').value = '';
     if ($('loginOtpInput')) $('loginOtpInput').value = '';
     closeSettingsModal();
     renderCloudSyncPanel();
+    renderProfileView();
     renderHome();
-    switchView('home');
-    if (onboardingCtrl) onboardingCtrl.open(1);
-    else openAuthModal('welcome');
     checkServerHealth();
   }
 
@@ -4122,46 +4294,106 @@
       }
     });
 
-    // Profile Page (#viewProfile)
-    $('profileViewEditBtn')?.addEventListener('click', () => openAuthModal('setup'));
-    $('profileChangePlanBtn')?.addEventListener('click', () => openAuthModal('setup'));
-    $('profileViewStreakPill')?.addEventListener('click', () => switchView('progress'));
-    $('profileTrendsBtn')?.addEventListener('click', () => switchView('progress'));
-    $('profilePracticeCtaBtn')?.addEventListener('click', () => switchView('impromptu'));
-    $('profileUpgradeBtn')?.addEventListener('click', () => openPaywallModal());
-    $('profileWatchAdBtn')?.addEventListener('click', async () => {
-      const statusEl = $('profileListStatus');
-      const btn = $('profileWatchAdBtn');
-      if (btn) btn.disabled = true;
-      await claimAdReward();
-      if (btn) btn.disabled = false;
-      renderProfileView();
-      if (statusEl) {
-        statusEl.textContent = `Added bonus turns! ${state.quota?.remaining ?? '--'}/${state.quota?.limit ?? '--'} daily turns left.`;
-        statusEl.classList.remove('hidden');
-      }
+    // Auth Modal Controls
+    document.querySelectorAll('#authModeTabs .auth-mode-tab').forEach((btn) => {
+      btn.addEventListener('click', () => setAuthMode(btn.dataset.authMode));
     });
-    $('profileRowAccountBtn')?.addEventListener('click', async () => {
-      if (state.authUser) {
-        const statusEl = $('profileListStatus');
-        if (statusEl) {
-          statusEl.textContent = 'Syncing cloud backup...';
-          statusEl.classList.remove('hidden');
-        }
-        await pullAndMergeCloudState();
+    $('authEmailForm')?.addEventListener('submit', submitEmailPasswordAuth);
+    $('togglePasswordBtn')?.addEventListener('click', () => {
+      const inp = $('loginPasswordInput');
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      $('eyeIconShow')?.classList.toggle('hidden', show);
+      $('eyeIconHide')?.classList.toggle('hidden', !show);
+      $('togglePasswordBtn')?.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+    $('toggleOtpFallbackBtn')?.addEventListener('click', () => {
+      $('otpFallbackBox')?.classList.toggle('hidden');
+    });
+
+    // Profile Page (#viewProfile)
+    $('profileGuestSyncBtn')?.addEventListener('click', () => openAuthModal('login', 'signin'));
+    $('profileInlineNameEditBtn')?.addEventListener('click', () => {
+      const form = $('profileInlineNameForm');
+      const inp = $('profileInlineNameInput');
+      if (!form || !inp) return;
+      inp.value = String(state.learnerProfile?.name || state.authUser?.full_name || '').trim();
+      form.classList.remove('hidden');
+      inp.focus();
+    });
+    $('profileInlineNameCancelBtn')?.addEventListener('click', () => {
+      $('profileInlineNameForm')?.classList.add('hidden');
+    });
+    $('profileInlineNameForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = $('profileInlineNameInput')?.value?.trim() || '';
+      if (!val) return;
+      state.learnerProfile = {
+        ...DEFAULT_LEARNER_PROFILE,
+        ...(state.learnerProfile || {}),
+        name: val,
+      };
+      persistAll();
+      $('profileInlineNameForm')?.classList.add('hidden');
+      renderProfileView();
+      renderHome();
+    });
+
+    $('profileGoalSelect')?.addEventListener('change', (e) => {
+      updateOnboardingPreferences({ goal: e.target.value });
+    });
+    $('profileLevelSelect')?.addEventListener('change', (e) => {
+      updateOnboardingPreferences({ level: e.target.value });
+    });
+    document.querySelectorAll('#profileDailyPills .profile-choice-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        updateOnboardingPreferences({ dailyCommitment: btn.dataset.daily });
+      });
+    });
+
+    $('profileThemeToggle')?.addEventListener('change', () => toggleTheme());
+    $('profileAutoSpeakToggle')?.addEventListener('change', (e) => {
+      state.settings.autoSpeak = Boolean(e.target.checked);
+      if ($('autoSpeakCheckbox')) $('autoSpeakCheckbox').checked = state.settings.autoSpeak;
+      persistAll();
+      if (!state.settings.autoSpeak) stopAllAudio();
+    });
+    document.querySelectorAll('#profileSpeedPills .profile-speed-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextSpeed = Number(btn.dataset.speed) === 0.85 ? 0.85 : 1.0;
+        state.settings.playbackSpeed = nextSpeed;
+        persistAll();
         renderProfileView();
-        if (statusEl) {
-          statusEl.textContent = 'Cloud progress synced.';
-          statusEl.classList.remove('hidden');
-        }
-      } else {
-        openAuthModal('login');
-      }
+      });
+    });
+    $('profileReplayOnboardingBtn')?.addEventListener('click', () => {
+      if (onboardingCtrl) onboardingCtrl.open(1);
     });
     $('profileRowSettingsBtn')?.addEventListener('click', openSettingsModal);
-    $('profileRowThemeBtn')?.addEventListener('click', toggleTheme);
     $('profileRowExportBtn')?.addEventListener('click', exportSessionMarkdown);
-    $('profileSignOutBtn')?.addEventListener('click', signOutCurrentUser);
+    $('profileSignOutBtn')?.addEventListener('click', () => {
+      if (!window.confirm('Sign out of Verbo AI? Your local practice sessions will remain saved on this device.')) {
+        return;
+      }
+      signOutCurrentUser();
+    });
+    $('profileResetLocalBtn')?.addEventListener('click', () => {
+      if (!window.confirm('Reset all local practice data, partner notes, and onboarding plan on this device?')) {
+        return;
+      }
+      stopAllAudio();
+      for (const k of Object.values(STORAGE_KEYS)) {
+        localStorage.removeItem(k);
+      }
+      onboardingCtrl?.clearPersisted();
+      initState();
+      renderRoleplayAll();
+      renderProfileView();
+      renderHome();
+      switchView('home');
+      if (onboardingCtrl) onboardingCtrl.open(1);
+    });
     $('profileDeleteAccountBtn')?.addEventListener('click', deleteCloudAccount);
     $('continueGuestBtn')?.addEventListener('click', completeGuestOnboarding);
     $('loginGoogleBtn')?.addEventListener('click', () => startOAuthLogin('google'));

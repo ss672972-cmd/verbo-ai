@@ -837,231 +837,241 @@
     <!-- VIEW 5: Learner Profile & Settings Hub (Stimuler-Style) -->
     <section id="viewProfile" class="view-container hidden" aria-label="Profile">
       <div class="profile-layout">
-        <!-- Identity & Streak Hero -->
-        <div class="panel profile-hero-panel">
-          <div class="profile-hero-left">
-            <div id="profileViewAvatar" class="profile-avatar" aria-hidden="true">V</div>
+        <!-- 1. Account Hero Card -->
+        <div class="panel profile-hero-card">
+          <div class="profile-hero-top">
+            <div id="profileAvatarRing" class="profile-avatar-ring">
+              <div id="profileViewAvatar" class="profile-avatar" aria-hidden="true">G</div>
+            </div>
             <div class="profile-identity">
               <div class="profile-name-row">
-                <h2 id="profileViewName">Verbo Learner</h2>
-                <button id="profileViewEditBtn" class="btn btn-ghost btn-xs" type="button" title="Edit Name, Goal &amp; Level">
+                <h2 id="profileViewName">Guest Speaker</h2>
+                <span id="profileSyncedBadge" class="profile-synced-badge hidden">
+                  <svg class="ui-icon-xs" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  <span>Synced</span>
+                </span>
+                <button id="profileInlineNameEditBtn" class="btn btn-ghost btn-xs hidden" type="button" title="Edit display name" aria-label="Edit display name">
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                  <span>Edit</span>
                 </button>
               </div>
-              <p id="profileViewEmail" class="helper-text">Guest on this device</p>
-              <span id="profileViewAuthBadge" class="muted-tag">Cloud Backup Inactive</span>
+              <form id="profileInlineNameForm" class="profile-inline-name-form hidden">
+                <input id="profileInlineNameInput" class="text-input profile-inline-input" type="text" maxlength="40" placeholder="Your display name" required />
+                <button class="btn btn-primary btn-xs" type="submit">Save</button>
+                <button id="profileInlineNameCancelBtn" class="btn btn-ghost btn-xs" type="button">Cancel</button>
+              </form>
+              <p id="profileViewEmail" class="helper-text">Sign in to sync your streaks, scores, and partner memory across devices</p>
             </div>
           </div>
-          <button id="profileViewStreakPill" class="profile-streak-card" type="button" title="View full streak history">
-            <svg class="ui-icon ui-icon-warm" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+          <div id="profileGuestCtaWrap" class="profile-guest-cta-wrap">
+            <button id="profileGuestSyncBtn" class="btn btn-coral btn-md profile-sync-cta" type="button">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              <span>Sign In / Sync Account</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. Quick Stats Strip (3-Column Mini Cards) -->
+        <div class="profile-stats-strip">
+          <div class="panel profile-mini-stat">
+            <div class="profile-stat-icon is-coral" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+            </div>
+            <strong id="profileStatStreak" class="profile-stat-val">0 days</strong>
+            <span class="profile-stat-lbl">Current Streak</span>
+          </div>
+
+          <div class="panel profile-mini-stat">
+            <div class="profile-stat-icon is-teal" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </div>
+            <strong id="profileStatSessions" class="profile-stat-val">0 checks</strong>
+            <span class="profile-stat-lbl">Sessions Done</span>
+          </div>
+
+          <div class="panel profile-mini-stat">
+            <div class="profile-stat-icon is-emerald" aria-hidden="true">
+              <svg class="ui-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>
+            </div>
+            <strong id="profileStatBandLevel" class="profile-stat-val">B1 • --</strong>
+            <span class="profile-stat-lbl">Level &amp; Band</span>
+          </div>
+        </div>
+
+        <!-- 3. Learning Plan & Preferences Card (Live-Synced with Home) -->
+        <div class="panel profile-card">
+          <div class="panel-header profile-card-header">
             <div>
-              <strong id="profileViewStreakNum">0 days</strong>
-              <span id="profileViewStreakBest">Best: 0d</span>
+              <h3>Learning Plan &amp; Preferences</h3>
+              <p class="helper-text">Updates sync immediately with your Home Dashboard</p>
             </div>
-          </button>
-        </div>
-
-        <!-- Pro Membership Banner -->
-        <div id="profileMembershipCard" class="profile-pro-card">
-          <div class="profile-pro-copy">
-            <div class="profile-pro-title-row">
-              <strong>Verbo AI</strong>
-              <span id="profileProPill" class="profile-pro-pill">PRO</span>
-            </div>
-            <p id="profileMembershipSub">Unlock unlimited 60s speaking checks, personalized practice plans, and full clarity drills.</p>
-            <span id="profileQuotaNote" class="profile-quota-note">10/10 daily turns remaining today</span>
-          </div>
-          <div class="profile-pro-actions">
-            <button id="profileUpgradeBtn" class="btn btn-primary btn-sm" type="button">Upgrade to Pro</button>
-            <button id="profileWatchAdBtn" class="btn btn-secondary btn-sm hidden" type="button">Watch Ad (+2)</button>
-          </div>
-        </div>
-
-        <!-- Semicircular Band Gauge + 4-Pillar Performance -->
-        <div class="panel profile-band-panel">
-          <div class="profile-band-row">
-            <div class="profile-arc-wrap">
-              <svg class="profile-arc-svg" viewBox="0 0 140 86" aria-hidden="true">
-                <path class="profile-arc-track" d="M 16 74 A 54 54 0 0 1 124 74" />
-                <path id="profileBandArcFill" class="profile-arc-fill" d="M 16 74 A 54 54 0 0 1 124 74" />
-                <text x="16" y="84" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600">4.0</text>
-                <text x="124" y="84" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600">9.0</text>
-              </svg>
-              <div class="profile-arc-center">
-                <span class="band-kicker">Est. Band</span>
-                <strong id="profileBandScore" class="band-number">--</strong>
-              </div>
-            </div>
-
-            <div class="profile-band-summary">
-              <h3>Overall Speaking Score</h3>
-              <p id="profileBandVerdict" class="helper-text">Complete a 60s Speaking Check to measure your baseline Band.</p>
-              <div class="profile-quick-stats">
-                <span class="muted-tag" id="profileTurnsCount">0 sessions</span>
-                <span class="muted-tag" id="profileWpmStat">-- WPM</span>
-                <span class="muted-tag" id="profileFillerStat">-- fillers</span>
-              </div>
-              <div class="inline-actions">
-                <button id="profilePracticeCtaBtn" class="btn btn-primary btn-sm" type="button">Start 60s Check</button>
-                <button id="profileTrendsBtn" class="btn btn-secondary btn-sm" type="button">View Full Trends</button>
-              </div>
-            </div>
+            <span id="profilePlanSavedTag" class="profile-saved-pill hidden">Saved</span>
           </div>
 
-          <div class="pillars-grid profile-pillars-grid">
-            <div class="pillar-card">
-              <div class="pillar-top">
-                <span>Fluency</span>
-                <strong id="profilePillarFluencyVal">--</strong>
-              </div>
-              <div class="pillar-bar"><div id="profilePillarFluencyBar" class="pillar-fill"></div></div>
+          <div class="profile-pref-list">
+            <div class="profile-pref-row">
+              <label class="profile-pref-label" for="profileGoalSelect">
+                <strong>Primary Goal</strong>
+                <span>Tailors your speaking topics &amp; prompts</span>
+              </label>
+              <select id="profileGoalSelect" class="text-input profile-select">
+                <option value="Crack Job Interviews">Crack Job Interviews</option>
+                <option value="IELTS / TOEFL / Exam Prep">IELTS / TOEFL / Exam Prep</option>
+                <option value="Career & Workplace Growth">Career &amp; Workplace Growth</option>
+                <option value="Everyday Fluency & Confidence">Everyday Fluency &amp; Confidence</option>
+              </select>
             </div>
-            <div class="pillar-card">
-              <div class="pillar-top">
-                <span>Pronunciation</span>
-                <strong id="profilePillarPronVal">--</strong>
-              </div>
-              <div class="pillar-bar"><div id="profilePillarPronBar" class="pillar-fill"></div></div>
+
+            <div class="profile-pref-row">
+              <label class="profile-pref-label" for="profileLevelSelect">
+                <strong>Speaking Level</strong>
+                <span>Adjusts AI feedback &amp; complexity</span>
+              </label>
+              <select id="profileLevelSelect" class="text-input profile-select">
+                <option value="Beginner (A1–A2)">Beginner (A1–A2)</option>
+                <option value="Intermediate (B1)">Intermediate (B1)</option>
+                <option value="Upper-Intermediate (B2)">Upper-Intermediate (B2)</option>
+                <option value="Advanced (C1)">Advanced (C1)</option>
+              </select>
             </div>
-            <div class="pillar-card">
-              <div class="pillar-top">
-                <span>Grammar</span>
-                <strong id="profilePillarGrammarVal">--</strong>
+
+            <div class="profile-pref-row is-stacked">
+              <div class="profile-pref-label">
+                <strong>Daily Commitment</strong>
+                <span>Target practice minutes each day</span>
               </div>
-              <div class="pillar-bar"><div id="profilePillarGrammarBar" class="pillar-fill"></div></div>
-            </div>
-            <div class="pillar-card">
-              <div class="pillar-top">
-                <span>Vocabulary</span>
-                <strong id="profilePillarVocabVal">--</strong>
+              <div id="profileDailyPills" class="profile-pill-group" role="group" aria-label="Daily Commitment">
+                <button class="profile-choice-pill" type="button" data-daily="5 min/day">5 min</button>
+                <button class="profile-choice-pill" type="button" data-daily="10 min/day">10 min</button>
+                <button class="profile-choice-pill" type="button" data-daily="15 min/day">15 min</button>
+                <button class="profile-choice-pill" type="button" data-daily="20 min/day">20 min</button>
               </div>
-              <div class="pillar-bar"><div id="profilePillarVocabBar" class="pillar-fill"></div></div>
             </div>
           </div>
         </div>
 
-        <!-- Bottom Grid: Speaking Plan + Account & Settings Rows -->
-        <div class="profile-bottom-grid">
-          <div class="panel">
-            <div class="panel-header">
-              <h3>Your Speaking Plan</h3>
-              <button id="profileChangePlanBtn" class="btn btn-secondary btn-xs" type="button">Change</button>
-            </div>
-            <div class="plan-summary-list">
-              <div class="plan-summary-row">
-                <span class="plan-summary-label">Main Goal</span>
-                <strong id="profilePlanGoal">Career &amp; Interviews</strong>
-              </div>
-              <div class="plan-summary-row">
-                <span class="plan-summary-label">Current Level</span>
-                <strong id="profilePlanLevel">Intermediate (B1-B2)</strong>
-              </div>
-              <div class="plan-summary-row">
-                <span class="plan-summary-label">Grammar Hints</span>
-                <strong id="profilePlanLang">English only</strong>
-              </div>
-            </div>
-            <div class="profile-week-wrap">
-              <span class="field-label">Last 7 Days Activity</span>
-              <div id="profileWeekStrip" class="week-strip" aria-label="Last 7 Days Activity"></div>
-            </div>
+        <!-- 4. App Settings & Audio Controls Card -->
+        <div class="panel profile-card">
+          <div class="panel-header profile-card-header">
+            <h3>App Settings &amp; Audio</h3>
           </div>
 
-          <div class="panel">
-            <div class="panel-header">
-              <h3>Account &amp; Settings</h3>
+          <div class="settings-list">
+            <div class="settings-row settings-row-static">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/></svg>
+                <div>
+                  <strong>Appearance</strong>
+                  <span id="profileRowThemeVal">Light theme</span>
+                </div>
+              </div>
+              <label class="verbo-switch" aria-label="Toggle Dark Mode">
+                <input id="profileThemeToggle" type="checkbox" />
+                <span class="verbo-switch-track"></span>
+              </label>
             </div>
-            <p id="profileListStatus" class="helper-text profile-list-status hidden"></p>
-            <div class="settings-list">
-              <button id="profileRowAccountBtn" class="settings-row" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
-                  <div>
-                    <strong id="profileRowAccountTitle">Sign In &amp; Cloud Backup</strong>
-                    <span id="profileRowAccountSub">Save your Band score and streak across devices</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
 
-              <button id="profileRowSettingsBtn" class="settings-row" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                  <div>
-                    <strong>Speech &amp; Coach Voice</strong>
-                    <span>Voice model, native grammar language &amp; Smart Memory</span>
-                  </div>
+            <div class="settings-row settings-row-static">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                <div>
+                  <strong>Auto-speak Partner Greetings</strong>
+                  <span>Play partner voices automatically in Speak</span>
                 </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-
-              <button id="profileRowThemeBtn" class="settings-row" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none"/></svg>
-                  <div>
-                    <strong>Appearance</strong>
-                    <span id="profileRowThemeVal">Light theme</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-
-              <button id="profileRowExportBtn" class="settings-row" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <div>
-                    <strong>Download Summary</strong>
-                    <span>Save your speaking feedback &amp; memory notes</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-
-              <a id="profilePrivacyLink" class="settings-row" href="/privacy" target="_blank" rel="noopener">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-                  <div>
-                    <strong>Privacy Policy</strong>
-                    <span>How your audio and profile stay protected</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </a>
-
-              <a id="profileTermsLink" class="settings-row" href="/terms" target="_blank" rel="noopener">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <div>
-                    <strong>Terms of Use</strong>
-                    <span>Subscription &amp; service terms</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </a>
-
-              <button id="profileSignOutBtn" class="settings-row hidden" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-                  <div>
-                    <strong>Sign Out</strong>
-                    <span>Local sessions stay saved on this device</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
-
-              <button id="profileDeleteAccountBtn" class="settings-row settings-row-danger hidden" type="button">
-                <div class="settings-row-left">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                  <div>
-                    <strong>Delete Account</strong>
-                    <span>Permanently erase cloud profile &amp; history</span>
-                  </div>
-                </div>
-                <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-              </button>
+              </div>
+              <label class="verbo-switch" aria-label="Toggle Auto-speak">
+                <input id="profileAutoSpeakToggle" type="checkbox" />
+                <span class="verbo-switch-track"></span>
+              </label>
             </div>
+
+            <div class="settings-row settings-row-static">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                <div>
+                  <strong>Playback Speed</strong>
+                  <span>Default speaking pace for AI audio</span>
+                </div>
+              </div>
+              <div id="profileSpeedPills" class="profile-speed-pills" role="group" aria-label="Playback Speed">
+                <button class="profile-speed-btn active" type="button" data-speed="1">Normal</button>
+                <button class="profile-speed-btn" type="button" data-speed="0.85">0.85x Slow</button>
+              </div>
+            </div>
+
+            <button id="profileReplayOnboardingBtn" class="settings-row" type="button">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+                <div>
+                  <strong>Re-run 10-Step Onboarding</strong>
+                  <span>Retake your baseline speaking check &amp; plan setup</span>
+                </div>
+              </div>
+              <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+
+            <button id="profileRowSettingsBtn" class="settings-row" type="button">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+                <div>
+                  <strong>Advanced Voice &amp; Memory Settings</strong>
+                  <span>Default coach voice, grammar hints &amp; Smart Memory</span>
+                </div>
+              </div>
+              <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+
+            <button id="profileRowExportBtn" class="settings-row" type="button">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <div>
+                  <strong>Download Summary</strong>
+                  <span>Save your speaking feedback &amp; memory notes</span>
+                </div>
+              </div>
+              <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+
+            <a id="profilePrivacyLink" class="settings-row" href="/privacy" target="_blank" rel="noopener">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                <div>
+                  <strong>Privacy Policy</strong>
+                  <span>How your audio and profile stay protected</span>
+                </div>
+              </div>
+              <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </a>
+
+            <a id="profileTermsLink" class="settings-row" href="/terms" target="_blank" rel="noopener">
+              <div class="settings-row-left">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <div>
+                  <strong>Terms of Use</strong>
+                  <span>Service terms &amp; usage guidelines</span>
+                </div>
+              </div>
+              <svg class="ui-icon settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </a>
+          </div>
+        </div>
+
+        <!-- 5. Account Actions & Danger Zone -->
+        <div class="panel profile-card profile-danger-card">
+          <div class="panel-header profile-card-header">
+            <h3>Account Actions</h3>
+          </div>
+          <p id="profileListStatus" class="helper-text profile-list-status hidden"></p>
+          <div class="profile-danger-actions">
+            <button id="profileSignOutBtn" class="btn btn-secondary btn-md profile-action-btn hidden" type="button">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              <span>Sign Out</span>
+            </button>
+            <button id="profileResetLocalBtn" class="btn btn-danger-ghost btn-md profile-action-btn" type="button">
+              Reset Local Practice Data
+            </button>
+            <button id="profileDeleteAccountBtn" class="btn btn-danger-ghost btn-md profile-action-btn hidden" type="button">
+              Delete Cloud Account
+            </button>
           </div>
         </div>
       </div>
@@ -1262,13 +1272,22 @@
   <!-- Stimuler-Style Welcome, Personalize & Login Modal -->
   <div id="authWelcomeModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
     <div class="modal-card modal-card-sm auth-modal-card">
-      <div class="modal-header">
+      <div class="modal-header auth-modal-header">
+        <div id="authHeaderBrand" class="auth-header-brand hidden">
+          <div class="brand-mark auth-logo" aria-hidden="true">V</div>
+          <div>
+            <span class="auth-brand-name">Verbo AI</span>
+            <h2 id="authLoginHeading" class="auth-login-heading">Welcome back to Verbo AI</h2>
+          </div>
+        </div>
         <div id="authStepDots" class="auth-step-dots" aria-hidden="true">
           <span id="dotStep1" class="step-dot active"></span>
           <span id="dotStep2" class="step-dot"></span>
           <span id="dotStep3" class="step-dot"></span>
         </div>
-        <button id="closeAuthModalBtn" class="btn btn-ghost btn-xs" type="button" aria-label="Close">✕</button>
+        <button id="closeAuthModalBtn" class="btn btn-ghost btn-xs auth-close-btn" type="button" aria-label="Close">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
 
       <!-- STEP 1: Welcome -->
@@ -1351,11 +1370,13 @@
         </div>
       </div>
 
-      <!-- STEP 3: Login / Save Progress -->
+      <!-- STEP 3: Modern Sign In / Create Account -->
       <div id="authStepLogin" class="modal-body auth-step hidden">
-        <div class="auth-head-left">
-          <h2>Save your Band score &amp; streak</h2>
-          <p class="helper-text">Sign in to sync across devices and unlock 20 free turns daily.</p>
+        <p id="authLoginSub" class="helper-text auth-login-sub">Sign in to sync your streaks, Band score, and partner memory across devices.</p>
+
+        <div id="authModeTabs" class="auth-mode-tabs" role="tablist" aria-label="Authentication Mode">
+          <button class="auth-mode-tab active" type="button" role="tab" aria-selected="true" data-auth-mode="signin">Sign In</button>
+          <button class="auth-mode-tab" type="button" role="tab" aria-selected="false" data-auth-mode="signup">Create Account</button>
         </div>
 
         <div class="oauth-stack">
@@ -1371,23 +1392,46 @@
 
         <div class="auth-divider"><span>or continue with email</span></div>
 
-        <div class="email-otp-box">
-          <div class="otp-row">
-            <input id="loginEmailInput" class="text-input" type="email" autocomplete="email" placeholder="you@example.com" />
-            <button id="sendOtpBtn" class="btn btn-secondary btn-sm" type="button">Send Link</button>
+        <form id="authEmailForm" class="auth-email-form" novalidate>
+          <div class="auth-field">
+            <label class="field-label" for="loginEmailInput">Email address</label>
+            <input id="loginEmailInput" class="text-input auth-input" type="email" autocomplete="email" placeholder="you@example.com" required />
           </div>
-          <div id="otpVerifyRow" class="otp-row hidden">
-            <input id="loginOtpInput" class="text-input" type="text" inputmode="numeric" maxlength="10" placeholder="Code (if shown)" />
-            <button id="verifyOtpBtn" class="btn btn-primary btn-sm" type="button">Verify</button>
+          <div class="auth-field">
+            <label class="field-label" for="loginPasswordInput">Password</label>
+            <div class="password-input-wrap">
+              <input id="loginPasswordInput" class="text-input auth-input" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required />
+              <button id="togglePasswordBtn" class="password-eye-btn" type="button" aria-label="Show password">
+                <svg id="eyeIconShow" class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg id="eyeIconHide" class="ui-icon hidden" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <p id="authModalStatus" class="helper-text auth-status-msg"></p>
+
+          <button id="authPrimarySubmitBtn" class="btn btn-primary btn-lg auth-submit-btn" type="submit">
+            <span id="authSubmitSpinner" class="btn-spinner hidden" aria-hidden="true"></span>
+            <span id="authSubmitLabel">Sign In</span>
+          </button>
+        </form>
+
+        <div class="auth-otp-fallback">
+          <button id="toggleOtpFallbackBtn" class="btn btn-ghost btn-xs auth-alt-link" type="button">Or sign in with a one-time email code</button>
+          <div id="otpFallbackBox" class="email-otp-box hidden">
+            <div class="otp-row">
+              <button id="sendOtpBtn" class="btn btn-secondary btn-sm" type="button">Send Code / Link</button>
+            </div>
+            <div id="otpVerifyRow" class="otp-row hidden">
+              <input id="loginOtpInput" class="text-input" type="text" inputmode="numeric" maxlength="10" placeholder="Enter verification code" />
+              <button id="verifyOtpBtn" class="btn btn-primary btn-sm" type="button">Verify</button>
+            </div>
           </div>
         </div>
 
-        <p id="authModalStatus" class="helper-text"></p>
-
-        <div class="paywall-footer-row">
-          <button id="loginBackBtn" class="btn btn-ghost btn-xs" type="button">Back</button>
-          <div class="spacer"></div>
-          <button id="continueGuestBtn" class="btn btn-ghost btn-sm" type="button">Continue as Guest</button>
+        <div class="auth-footer-links">
+          <button id="loginBackBtn" class="btn btn-ghost btn-xs hidden" type="button">Back</button>
+          <button id="continueGuestBtn" class="btn btn-ghost btn-sm auth-guest-btn" type="button">Continue as Guest</button>
         </div>
       </div>
     </div>
