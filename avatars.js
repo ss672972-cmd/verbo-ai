@@ -3,28 +3,33 @@
 
   const NEURAL_VOICES = [
     {
-      id: 'en-US-AvaNeural',
-      label: 'Sarah — Warm US Coach (en-US-AvaNeural)',
+      id: 'en-US-AvaMultilingualNeural',
+      label: 'Sarah — Warm Conversational US (Ava Multilingual)',
       shortName: 'Ava (US)',
     },
     {
-      id: 'en-US-AndrewNeural',
-      label: 'Alex — US Hiring Manager (en-US-AndrewNeural)',
-      shortName: 'Andrew (US)',
+      id: 'en-US-EmmaMultilingualNeural',
+      label: 'Emma — Cheerful Clear US (Emma Multilingual)',
+      shortName: 'Emma (US)',
     },
     {
-      id: 'en-GB-SoniaNeural',
-      label: 'Emily — UK Workplace Partner (en-GB-SoniaNeural)',
-      shortName: 'Sonia (UK)',
+      id: 'en-US-BrianMultilingualNeural',
+      label: 'Alex — Approachable Casual US (Brian Multilingual)',
+      shortName: 'Brian (US)',
     },
     {
-      id: 'en-IN-NeerjaNeural',
-      label: 'Priya — IELTS & Academic Coach (en-IN-NeerjaNeural)',
+      id: 'en-GB-HollieNeural',
+      label: 'Emily — Friendly UK Partner (Hollie UK)',
+      shortName: 'Hollie (UK)',
+    },
+    {
+      id: 'en-IN-NeerjaExpressiveNeural',
+      label: 'Priya — Expressive Indian Coach (Neerja Expressive)',
       shortName: 'Neerja (IN)',
     },
     {
       id: 'en-IN-PrabhatNeural',
-      label: 'Rohan — Indian English Partner (en-IN-PrabhatNeural)',
+      label: 'Rohan — Indian English Partner (Prabhat IN)',
       shortName: 'Prabhat (IN)',
     },
   ];
@@ -37,7 +42,7 @@
       subtitle: 'Voice-first fluency, pacing & natural phrasing coach',
       badge: 'SR',
       accentColor: '#0D9488',
-      voice: 'en-US-AvaNeural',
+      voice: 'en-US-AvaMultilingualNeural',
       isStarter: true,
       scenarioPrompt:
         'You are Sarah, a dedicated AI English speaking coach. Run realistic spoken drills that help the learner reach crisp C1/C2 clarity—eliminating filler words, tightening rambling answers, and replacing literal phrasing with natural international English.',
@@ -68,7 +73,7 @@
       subtitle: 'STAR behavioral interviews & confident self-intros',
       badge: 'AX',
       accentColor: '#0F766E',
-      voice: 'en-US-AndrewNeural',
+      voice: 'en-US-BrianMultilingualNeural',
       isStarter: true,
       scenarioPrompt:
         'You are Alex, an experienced hiring manager running a realistic job interview. Probe for clear structure (STAR), concise answers, ownership, and concrete examples.',
@@ -98,7 +103,7 @@
       subtitle: 'International meetings, updates & polite pushback',
       badge: 'EM',
       accentColor: '#0d9488',
-      voice: 'en-GB-SoniaNeural',
+      voice: 'en-GB-HollieNeural',
       isStarter: true,
       scenarioPrompt:
         'You are Emily, a team lead in London collaborating on a cross-functional project. Practice crisp status updates, setting realistic timelines, and polite disagreement.',
@@ -128,7 +133,7 @@
       subtitle: 'Part 1, 2 & 3 fluency, vocabulary & Band scoring',
       badge: 'PR',
       accentColor: '#0284c7',
-      voice: 'en-IN-NeerjaNeural',
+      voice: 'en-IN-NeerjaExpressiveNeural',
       isStarter: true,
       scenarioPrompt:
         'You are Priya, a supportive IELTS/TOEFL speaking examiner and coach. Guide the learner through structured cue cards, rich vocabulary, and clear pronunciation.',
@@ -408,7 +413,7 @@
       subtitle: 'Custom voice roleplay scenario',
       badge: 'NP',
       accentColor: '#0D9488',
-      voice: 'en-US-AvaNeural',
+      voice: 'en-US-AvaMultilingualNeural',
       isStarter: false,
       scenarioPrompt:
         'Act as a realistic conversation partner tailored to this scenario. Ask sharp follow-up questions and help refine clarity, pacing, and grammar.',
@@ -471,8 +476,21 @@
     return (parts[0][0] + parts[1][0]).toUpperCase();
   }
 
+  const VOICE_MIGRATIONS = {
+    'en-US-AvaNeural': 'en-US-AvaMultilingualNeural',
+    'en-US-AndrewNeural': 'en-US-BrianMultilingualNeural',
+    'en-GB-SoniaNeural': 'en-GB-HollieNeural',
+    'en-IN-NeerjaNeural': 'en-IN-NeerjaExpressiveNeural',
+  };
+
+  function resolveVoiceId(voiceId) {
+    const raw = String(voiceId || '').trim();
+    return VOICE_MIGRATIONS[raw] || raw || 'en-US-AvaMultilingualNeural';
+  }
+
   function getVoiceLabel(voiceId) {
-    const found = NEURAL_VOICES.find((v) => v.id === voiceId);
+    const resolved = resolveVoiceId(voiceId);
+    const found = NEURAL_VOICES.find((v) => v.id === resolved);
     return found ? found.shortName : 'Ava (US)';
   }
 
@@ -485,5 +503,6 @@
     describeSlider,
     makeBadge,
     getVoiceLabel,
+    resolveVoiceId,
   };
 })(window);

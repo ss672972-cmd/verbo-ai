@@ -10,7 +10,9 @@
     describeSlider,
     makeBadge,
     getVoiceLabel,
+    resolveVoiceId: rawResolveVoiceId,
   } = window.EnglishPracticeAvatars;
+  const resolveVoiceId = rawResolveVoiceId || ((v) => v || 'en-US-AvaMultilingualNeural');
 
   const {
     analyzeUserTurn,
@@ -58,7 +60,7 @@
     playbackSpeed: 1.0,
     autoMemory: true,
     listeningMode: false,
-    rewriteVoice: 'en-US-AvaNeural',
+    rewriteVoice: 'en-US-AvaMultilingualNeural',
   };
 
   let state = {
@@ -220,7 +222,11 @@
       if (av.accentColor === '#7c3aed' || av.accentColor === '#1d4ed8' || av.accentColor === '#4f46e5' || av.accentColor === '#2563eb') {
         av.accentColor = '#0d9488';
       }
+      if (av.voice) {
+        av.voice = resolveVoiceId(av.voice);
+      }
     }
+    state.settings.rewriteVoice = resolveVoiceId(state.settings.rewriteVoice);
 
     const loadedOnboarding = loadJson(STORAGE_KEYS.onboarding, {}) || {};
     state.onboarding = {
@@ -1839,7 +1845,7 @@
     const cleanText = String(text || '').trim();
     if (!cleanText) return;
 
-    const chosenVoice = voice || state.settings.rewriteVoice || 'en-US-AvaNeural';
+    const chosenVoice = resolveVoiceId(voice || state.settings.rewriteVoice || 'en-US-AvaMultilingualNeural');
     const chosenRate = Number(rate) || 1.0;
     const cacheKey = `${chosenVoice}|${chosenRate.toFixed(2)}|${cleanText}`;
     const showSpeaking = options.showPartnerSpeaking !== false && state.settings.activeView === 'roleplay';
@@ -1931,9 +1937,8 @@
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       if (reqId !== ttsRequestSeq) return;
-      setTtsStatus('Device Voice', 'warn');
-      // Only fall back to browser SpeechSynthesis when /api/tts fails
-      if ('speechSynthesis' in window) {
+      if (state.settings.practiceMode === 'free' && 'speechSynthesis' in window) {
+        setTtsStatus('Device Voice', 'warn');
         const utter = new SpeechSynthesisUtterance(cleanText);
         utter.rate = chosenRate;
         utter.lang = chosenVoice.startsWith('en-GB')
@@ -1963,8 +1968,9 @@
         window.speechSynthesis.speak(utter);
       } else {
         setPartnerSpeaking(false);
+        setTtsStatus('Voice unavailable — tap Replay', 'warn');
       }
-      console.warn('Neural TTS failed, used fallback:', err.message);
+      console.warn('Neural TTS error:', err.message);
     }
   }
 

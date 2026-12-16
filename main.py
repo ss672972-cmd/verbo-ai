@@ -120,10 +120,14 @@ async def _prewarm_starter_greetings() -> None:
         await asyncio.sleep(0.4)
 
 
+def _gemini_tts_enabled() -> bool:
+    return (os.getenv("GEMINI_TTS_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     warm_task = None
-    if tts_service.has_gemini_tts() and not os.getenv("PYTEST_CURRENT_TEST"):
+    if not os.getenv("PYTEST_CURRENT_TEST"):
         warm_task = asyncio.create_task(_prewarm_starter_greetings())
     try:
         yield
@@ -147,7 +151,7 @@ app.add_middleware(
 
 tts_service = TtsCacheService(
     cache_dir=DATA_DIR / ".tts_cache",
-    gemini_api_key=os.getenv("GEMINI_API_KEY"),
+    gemini_api_key=os.getenv("GEMINI_API_KEY") if _gemini_tts_enabled() else None,
 )
 gemini_service = GeminiAudioCoachService()
 quota_service = QuotaGuardService(db_path=DATA_DIR / ".stimuler_quota.db")
