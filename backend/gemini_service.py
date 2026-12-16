@@ -53,6 +53,24 @@ class GeminiConfigError(RuntimeError):
     """Raised when GEMINI_API_KEY is missing on the server."""
 
 
+class NoSpeechError(ValueError):
+    """Raised when audio/transcript contains silence or fewer than 5 real words."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+_SILENCE_MARKER_RE = re.compile(r"\[[^\]]*\]|\([^\)]*\)", re.IGNORECASE)
+
+
+def count_real_words(text: str) -> int:
+    """Count spoken words after removing bracketed silence/noise markers."""
+    cleaned = _SILENCE_MARKER_RE.sub(" ", str(text or ""))
+    return len(re.findall(r"[A-Za-z0-9']+", cleaned))
+
+
 def resolve_model_name(raw_model: Optional[str]) -> str:
     """Return configured Gemini model, upgrading deprecated 1.5/2.0/2.5 strings."""
     candidate = (raw_model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
@@ -302,8 +320,25 @@ class GeminiAudioCoachService:
 
         # Fast path for audio: transcribe with gemini-3.5-transcribe (~2s), then evaluate with flash-lite (~8s)
         fast_transcript = await self._maybe_transcribe(audio_bytes, audio_mime)
+        if fast_transcript and count_real_words(fast_transcript) == 0:
+            raise NoSpeechError("no_speech", "No speech detected.")
+        if fast_transcript and count_real_words(fast_transcript) < 5:
+            raise NoSpeechError(
+                "too_short",
+                "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+            )
+
         pass_raw_audio = bool(audio_bytes and not fast_transcript)
         effective_text = fast_transcript or transcript_hint
+        if not pass_raw_audio:
+            wc = count_real_words(effective_text)
+            if wc == 0:
+                raise NoSpeechError("no_speech", "No speech detected.")
+            if wc < 5:
+                raise NoSpeechError(
+                    "too_short",
+                    "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+                )
 
         mem_block = "\n".join(f"- {n}" for n in (memory_notes or [])[:10])
         prompt_parts = [
@@ -317,7 +352,8 @@ class GeminiAudioCoachService:
         if pass_raw_audio:
             prompt_parts.append(
                 "Listen directly to the attached audio recording, transcribe accurately (including fillers), "
-                "estimate WPM from duration, score the 4 pillars, assign an honest band (4.5-9.0), and list fixes."
+                "estimate WPM from duration, score the 4 pillars, assign an honest band (4.5-9.0), and list fixes. "
+                "If the audio contains only silence, background noise, or no intelligible English words, set transcript to an empty string."
             )
             if effective_text:
                 prompt_parts.append(f"Browser dictation hint: {effective_text}")
@@ -334,6 +370,15 @@ class GeminiAudioCoachService:
         )
         if fast_transcript and not parsed.transcript.strip():
             parsed.transcript = fast_transcript
+        final_text = (parsed.transcript or fast_transcript or transcript_hint).strip()
+        final_wc = count_real_words(final_text)
+        if final_wc == 0:
+            raise NoSpeechError("no_speech", "No speech detected.")
+        if final_wc < 5:
+            raise NoSpeechError(
+                "too_short",
+                "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+            )
         return {
             "model": used_model,
             "usedAudio": bool(audio_bytes),

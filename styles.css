@@ -5691,3 +5691,36 @@ html[data-theme="dark"] .home-hero-card {
     font-size: 13.5px;
   }
 }
+
+/* Voice Validation Error Cards (Onboarding & 60s Check) */
+.sf-voice-error-box,
+.impromptu-error-box {
+  width: 100%;
+  margin-top: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 107, 74, 0.35);
+  background: var(--coral-soft);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.sf-voice-error-box p,
+.impromptu-error-box p {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.sf-voice-error-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}

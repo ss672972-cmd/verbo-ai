@@ -133,7 +133,7 @@ def test_evaluate_requires_key_when_missing(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     res = client.post(
         "/api/evaluate",
-        data={"topic": "Introduce yourself", "transcript": "Hello I am Sachin."},
+        data={"topic": "Introduce yourself", "transcript": "Hello I am Sachin from Jaipur."},
     )
     assert res.status_code == 503
     assert res.json()["error"] == "GEMINI_API_KEY_MISSING"
@@ -273,7 +273,7 @@ def test_transient_503_falls_back_to_secondary_model(monkeypatch):
             return SimpleNamespace(
                 output_text=json.dumps(
                     {
-                        "transcript": "I test outputs carefully.",
+                        "transcript": "I test outputs carefully every single day.",
                         "band": "7.5",
                         "wpm": 120,
                         "filler_count": 0,
@@ -281,7 +281,7 @@ def test_transient_503_falls_back_to_secondary_model(monkeypatch):
                         "scores": {"grammar": 82, "naturalness": 80, "clarity": 80, "overall": 81},
                         "verdict": "Clear and concise.",
                         "corrections": [],
-                        "natural_rewrite": "I test outputs carefully.",
+                        "natural_rewrite": "I test outputs carefully every single day.",
                         "top_habits": ["Concise delivery"],
                     }
                 )
@@ -291,7 +291,7 @@ def test_transient_503_falls_back_to_secondary_model(monkeypatch):
     with patch("backend.gemini_service.genai.Client", return_value=fake_client):
         res = client.post(
             "/api/evaluate",
-            data={"topic": "QA", "transcript": "I test outputs carefully.", "duration_sec": "4.0"},
+            data={"topic": "QA", "transcript": "I test outputs carefully every single day.", "duration_sec": "4.0"},
         )
     assert res.status_code == 200
     assert seen_models == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
@@ -305,7 +305,7 @@ def test_daily_quota_guard_and_refund_on_upstream_error(monkeypatch):
 
     ok_payload = json.dumps(
         {
-            "transcript": "I test outputs carefully.",
+            "transcript": "Hello this is my speaking test.",
             "band": "7.5",
             "wpm": 120,
             "filler_count": 0,
@@ -313,7 +313,7 @@ def test_daily_quota_guard_and_refund_on_upstream_error(monkeypatch):
             "scores": {"grammar": 82, "naturalness": 80, "clarity": 80, "overall": 81},
             "verdict": "Clear and concise.",
             "corrections": [],
-            "natural_rewrite": "I test outputs carefully.",
+            "natural_rewrite": "Hello this is my speaking test.",
             "top_habits": ["Concise delivery"],
         }
     )
@@ -331,21 +331,21 @@ def test_daily_quota_guard_and_refund_on_upstream_error(monkeypatch):
     fake_client = SimpleNamespace(interactions=FailOnceThenOk())
     with patch("backend.gemini_service.genai.Client", return_value=fake_client):
         # Call 1 fails upstream -> 502, quota must be refunded back to 2/2 remaining
-        fail_res = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        fail_res = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello this is my speaking test."})
         assert fail_res.status_code == 502
         assert client.get("/api/quota").json()["quota"]["remaining"] == 2
 
         # Call 2 & 3 succeed -> remaining drops 1 then 0
-        r1 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        r1 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello this is my speaking test."})
         assert r1.status_code == 200
         assert r1.json()["quota"]["remaining"] == 1
 
-        r2 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        r2 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello this is my speaking test."})
         assert r2.status_code == 200
         assert r2.json()["quota"]["remaining"] == 0
 
         # Call 4 blocked by Daily Quota Guard -> 429
-        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello"})
+        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello this is my speaking test."})
         assert r3.status_code == 429
         assert r3.json()["error"] == "DAILY_QUOTA_EXCEEDED"
 
@@ -357,23 +357,23 @@ def test_burst_rate_limit(monkeypatch):
 
     ok_payload = json.dumps(
         {
-            "transcript": "Ready.",
+            "transcript": "Ready to practice my spoken English today.",
             "band": "7.0",
             "wpm": 120,
             "filler_count": 0,
             "pillars": {"fluency": 78, "pronunciation": 78, "grammar": 78, "vocabulary": 78},
             "scores": {"grammar": 78, "naturalness": 78, "clarity": 78, "overall": 78},
-            "verdict": "Short turn.",
+            "verdict": "Clear short turn.",
             "corrections": [],
-            "natural_rewrite": "Ready.",
+            "natural_rewrite": "Ready to practice my spoken English today.",
             "top_habits": [],
         }
     )
     fake_client = SimpleNamespace(interactions=SimpleNamespace(create=lambda **_: SimpleNamespace(output_text=ok_payload)))
     with patch("backend.gemini_service.genai.Client", return_value=fake_client):
-        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."}).status_code == 200
-        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."}).status_code == 200
-        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready."})
+        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready to practice my spoken English today."}).status_code == 200
+        assert client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready to practice my spoken English today."}).status_code == 200
+        r3 = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Ready to practice my spoken English today."})
         assert r3.status_code == 429
         assert r3.json()["error"] == "RATE_LIMIT_EXCEEDED"
 
@@ -678,9 +678,9 @@ def test_reward_ad_restores_turns(monkeypatch):
     assert disabled_ad.json()["error"] == "REWARDED_ADS_NOT_CONFIGURED"
 
     # Consume all 2 free turns
-    assert client.post("/api/evaluate", data={"topic": "T1", "transcript": "Hello"}).status_code == 200
-    assert client.post("/api/evaluate", data={"topic": "T2", "transcript": "World"}).status_code == 200
-    blocked = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Again"})
+    assert client.post("/api/evaluate", data={"topic": "T1", "transcript": "Hello I am practicing English fluency."}).status_code == 200
+    assert client.post("/api/evaluate", data={"topic": "T2", "transcript": "World travel is a great topic."}).status_code == 200
+    blocked = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Again I want to speak clearly."})
     assert blocked.status_code == 429
 
     # When explicitly enabled, rewarded ad grants +2 turns back (capped at MAX_DAILY_AD_REWARDS=1)
@@ -699,7 +699,7 @@ def test_reward_ad_restores_turns(monkeypatch):
     assert second_ad.json()["error"] == "AD_REWARD_LIMIT_EXCEEDED"
 
     # Next evaluation succeeds again
-    resumed = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Resumed"})
+    resumed = client.post("/api/evaluate", data={"topic": "T3", "transcript": "Resumed speaking practice with five words."})
     assert resumed.status_code == 200
 
 
@@ -745,3 +745,28 @@ def test_gemini_tts_primary_and_edge_fallback(tmp_path):
         assert fb.headers["content-type"].startswith("audio/mpeg")
         assert fb.content == b"ID3edge-fallback-mp3"
         assert edge_voices_seen == ["en-US-AvaMultilingualNeural"]
+
+
+def test_evaluate_rejects_silence_and_short_speech(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+
+    empty_res = client.post("/api/evaluate", data={"topic": "QA", "transcript": "   "})
+    assert empty_res.status_code == 400
+    assert empty_res.json()["error"] == "no_speech"
+
+    short_res = client.post("/api/evaluate", data={"topic": "QA", "transcript": "Hello world"})
+    assert short_res.status_code == 400
+    assert short_res.json()["error"] == "too_short"
+
+    # Also guard when audio bytes are sent but transcription returns silence / < 5 words
+    async def silent_transcribe(audio_bytes, audio_mime):
+        return "[silence]"
+
+    with patch.object(main.gemini_service, "_maybe_transcribe", silent_transcribe):
+        silent_audio = client.post(
+            "/api/evaluate",
+            data={"topic": "QA"},
+            files={"audio": ("silent.webm", b"fake-webm-bytes", "audio/webm")},
+        )
+        assert silent_audio.status_code == 400
+        assert silent_audio.json()["error"] == "no_speech"

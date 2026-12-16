@@ -22,6 +22,8 @@ import uvicorn
 from backend.gemini_service import (
     GeminiAudioCoachService,
     GeminiConfigError,
+    NoSpeechError,
+    count_real_words,
     normalize_audio_mime,
 )
 from backend.quota_service import QuotaExceededError, QuotaGuardService
@@ -250,6 +252,13 @@ async def _run_guarded_ai(
         return JSONResponse(
             status_code=503,
             content={"error": "GEMINI_API_KEY_MISSING", "detail": str(exc)},
+            headers=_security_headers(),
+        )
+    except NoSpeechError as exc:
+        await quota_service.refund(subject_key)
+        return JSONResponse(
+            status_code=400,
+            content={"error": exc.code, "message": exc.message},
             headers=_security_headers(),
         )
     except ValueError as exc:
@@ -571,7 +580,29 @@ async def evaluate_speech(
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     if not audio_bytes and not transcript.strip():
-        raise HTTPException(status_code=400, detail="Provide either an audio recording or non-empty transcript text.")
+        return JSONResponse(
+            status_code=400,
+            content={"error": "no_speech", "message": "No speech detected."},
+            headers=_security_headers(),
+        )
+
+    if not audio_bytes and transcript.strip():
+        wc = count_real_words(transcript)
+        if wc == 0:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "no_speech", "message": "No speech detected."},
+                headers=_security_headers(),
+            )
+        if wc < 5:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "too_short",
+                    "message": "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+                },
+                headers=_security_headers(),
+            )
 
     return await _run_guarded_ai(
         request,

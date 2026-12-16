@@ -307,13 +307,12 @@
     return card;
   }
 
-  function VoiceRecorder({ durationSec = 15, onComplete, onSkip }) {
+  function VoiceRecorder({ durationSec = 15, onComplete, onSkip, onError }) {
     const container = document.createElement('div');
     container.className = 'sf-recorder-box';
 
     const BAR_COUNT = 22;
     let isRecording = false;
-    let isSimulated = false;
     let secondsLeft = durationSec;
     let startTs = 0;
     let pointerDownTs = 0;
@@ -325,6 +324,10 @@
     let mediaRecorder = null;
     let audioCtx = null;
     let analyser = null;
+    let recognition = null;
+    let spokenTranscript = '';
+    let maxAudioLevel = 0;
+    let activeSpeechFrames = 0;
     let chunks = [];
 
     const barsHtml = Array.from({ length: BAR_COUNT }, () => '<span class="sf-wave-bar"></span>').join('');
@@ -360,6 +363,14 @@
       countdownTimer = null;
       rafId = null;
 
+      if (recognition) {
+        try {
+          recognition.stop();
+        } catch {
+          // ignore
+        }
+        recognition = null;
+      }
       if (mediaStream) {
         try {
           mediaStream.getTracks().forEach((t) => t.stop());
@@ -381,11 +392,17 @@
 
     function animateWaveform() {
       if (!isRecording) return;
-      const now = performance.now();
       let freqData = null;
-      if (analyser && !isSimulated) {
+      if (analyser) {
         freqData = new Uint8Array(analyser.frequencyBinCount);
         analyser.getByteFrequencyData(freqData);
+        let sum = 0;
+        for (let i = 0; i < freqData.length; i++) {
+          sum += freqData[i];
+        }
+        const avgAmp = freqData.length ? sum / freqData.length : 0;
+        if (avgAmp > maxAudioLevel) maxAudioLevel = avgAmp;
+        if (avgAmp > 7) activeSpeechFrames += 1;
       }
 
       waveBars.forEach((bar, idx) => {
@@ -393,12 +410,6 @@
         if (freqData) {
           const bin = Math.min(freqData.length - 1, Math.floor((idx / BAR_COUNT) * (freqData.length * 0.65)));
           level = Math.max(0.16, Math.min(1, freqData[bin] / 180));
-        } else {
-          // Smooth organic simulated speech cadence
-          const wave1 = Math.sin(now * 0.009 + idx * 0.65);
-          const wave2 = Math.cos(now * 0.015 - idx * 0.45);
-          const envelope = 0.55 + 0.45 * Math.sin(now * 0.004);
-          level = Math.max(0.18, Math.min(0.98, (0.45 + 0.35 * wave1 * wave2) * envelope));
         }
         bar.style.transform = `scaleY(${level.toFixed(2)})`;
       });
@@ -412,63 +423,110 @@
       container.classList.remove('is-recording');
       micBtn.disabled = true;
       const elapsedSec = Math.max(2, Math.round((Date.now() - startTs) / 1000));
+      if (recognition) {
+        try {
+          recognition.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      const dispatchResult = (blob) => {
+        const finalTranscript = spokenTranscript.trim();
+        const peak = maxAudioLevel;
+        const frames = activeSpeechFrames;
+        cleanupMedia();
+        onComplete({
+          audioBlob: blob,
+          durationSec: elapsedSec,
+          transcript: finalTranscript,
+          maxAudioLevel: peak,
+          activeSpeechFrames: frames,
+        });
+      };
 
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         const mime = mediaRecorder.mimeType || 'audio/webm';
         mediaRecorder.onstop = () => {
           const blob = chunks.length ? new Blob(chunks, { type: mime }) : null;
-          cleanupMedia();
-          onComplete({ audioBlob: blob, durationSec: elapsedSec, simulated: isSimulated });
+          setTimeout(() => dispatchResult(blob), 180);
         };
         try {
           mediaRecorder.stop();
         } catch {
-          cleanupMedia();
-          onComplete({ audioBlob: null, durationSec: elapsedSec, simulated: isSimulated });
+          dispatchResult(null);
         }
       } else {
-        cleanupMedia();
-        onComplete({ audioBlob: null, durationSec: elapsedSec, simulated: isSimulated });
+        dispatchResult(null);
       }
     }
 
     async function beginRecording() {
       if (isRecording) return;
       isRecording = true;
-      isSimulated = false;
       secondsLeft = durationSec;
       startTs = Date.now();
       chunks = [];
+      spokenTranscript = '';
+      maxAudioLevel = 0;
+      activeSpeechFrames = 0;
       container.classList.add('is-recording');
       skipBtn.classList.add('hidden');
       timerText.textContent = `0:${String(secondsLeft).padStart(2, '0')}`;
       hintText.textContent = 'Listening... tap again when done';
 
       try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          const AudioCtx = global.AudioContext || global.webkitAudioContext;
-          if (AudioCtx) {
-            audioCtx = new AudioCtx();
-            const src = audioCtx.createMediaStreamSource(mediaStream);
-            analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 64;
-            src.connect(analyser);
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Microphone unavailable');
+        }
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = global.AudioContext || global.webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          const src = audioCtx.createMediaStreamSource(streamOrFallback(mediaStream));
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 64;
+          src.connect(analyser);
+        }
+        if (global.MediaRecorder) {
+          mediaRecorder = new MediaRecorder(mediaStream);
+          mediaRecorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+          mediaRecorder.start(250);
+        }
+        const SpeechRec = global.SpeechRecognition || global.webkitSpeechRecognition;
+        if (SpeechRec) {
+          recognition = new SpeechRec();
+          recognition.lang = 'en-IN';
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.onresult = (event) => {
+            let text = '';
+            for (let i = 0; i < event.results.length; i++) {
+              const part = event.results[i][0]?.transcript || '';
+              if (part) text += (text ? ' ' : '') + part.trim();
+            }
+            spokenTranscript = text.trim();
+          };
+          try {
+            recognition.start();
+          } catch {
+            // ignore
           }
-          if (global.MediaRecorder) {
-            mediaRecorder = new MediaRecorder(mediaStream);
-            mediaRecorder.ondataavailable = (ev) => {
-              if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-            };
-            mediaRecorder.start(250);
-          }
-        } else {
-          isSimulated = true;
         }
       } catch {
-        // Automatic fallback to simulated recording when mic is denied or unavailable
-        isSimulated = true;
-        hintText.textContent = 'Mic unavailable — running simulated voice check...';
+        isRecording = false;
+        container.classList.remove('is-recording');
+        skipBtn.classList.remove('hidden');
+        cleanupMedia();
+        if (typeof onError === 'function') {
+          onError({
+            code: 'no_speech',
+            message: 'No speech detected. Check your microphone and try speaking again.',
+          });
+        }
+        return;
       }
 
       if (!isRecording) {
@@ -484,6 +542,10 @@
           finishRecording();
         }
       }, 1000);
+    }
+
+    function streamOrFallback(stream) {
+      return stream;
     }
 
     // Support both Press-and-Hold (>400ms) and Tap-to-Start / Tap-to-Stop
@@ -625,6 +687,7 @@
       challenges: [],
       dailyCommitment: null,
       baselineScore: null,
+      voiceError: null,
       isAnalyzing: false,
     };
 
@@ -649,97 +712,110 @@
       }
     }
 
-    function levelFallbackBaseline(levelId) {
-      const presets = {
-        'Beginner (A1–A2)': {
-          band: '5.5',
-          overall: 62,
-          levelTag: 'Beginner A2',
-          wpm: 108,
-          pillars: { fluency: 60, pronunciation: 66, vocabulary: 58, grammar: 64 },
-          insight: 'Clear basic intent (108 WPM). Daily 10-minute sentence drills will cut pauses and move you into B1 quickly.',
-        },
-        'Intermediate (B1)': {
-          band: '6.5',
-          overall: 74,
-          levelTag: 'Intermediate B1+',
-          wpm: 128,
-          pillars: { fluency: 72, pronunciation: 78, vocabulary: 68, grammar: 76 },
-          insight: 'Good speaking pace (128 WPM). Reducing short pauses and adding stronger transition words will quickly push you to B2.',
-        },
-        'Upper-Intermediate (B2)': {
-          band: '7.0',
-          overall: 81,
-          levelTag: 'Upper-Int B2+',
-          wpm: 138,
-          pillars: { fluency: 80, pronunciation: 83, vocabulary: 76, grammar: 82 },
-          insight: 'Confident conversational pace (138 WPM). Upgrading common phrases to sharper C1 idioms will elevate your polish.',
-        },
-        'Advanced (C1)': {
-          band: '8.0',
-          overall: 88,
-          levelTag: 'Advanced C1+',
-          wpm: 142,
-          pillars: { fluency: 89, pronunciation: 90, vocabulary: 85, grammar: 88 },
-          insight: 'Strong natural cadence (142 WPM). Fine-tuning persuasive framing and concise phrasing will sharpen executive presence.',
-        },
-      };
-      return presets[levelId] || presets['Intermediate (B1)'];
+    function countRealWords(text) {
+      return String(text || '')
+        .trim()
+        .split(/\s+/)
+        .filter((w) => /[A-Za-z0-9']/.test(w)).length;
     }
 
-    async function analyzeVoiceCheck({ audioBlob, durationSec, simulated }) {
+    async function analyzeVoiceCheck({ audioBlob, durationSec, transcript, maxAudioLevel, activeSpeechFrames }) {
+      state.voiceError = null;
+      const cleanTranscript = String(transcript || '').trim();
+      const hasAudio = Boolean(audioBlob && audioBlob.size > 0);
+      const micWasSilent = typeof maxAudioLevel === 'number' && maxAudioLevel < 6 && activeSpeechFrames < 4;
+
+      if ((!hasAudio || micWasSilent) && !cleanTranscript) {
+        state.voiceError = {
+          code: 'no_speech',
+          message: 'No speech detected. Check your microphone and try speaking again.',
+        };
+        render();
+        return;
+      }
+
+      if (cleanTranscript && countRealWords(cleanTranscript) < 5) {
+        state.voiceError = {
+          code: 'too_short',
+          message: "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+        };
+        render();
+        return;
+      }
+
       state.isAnalyzing = true;
       render();
 
-      const minDelay = new Promise((resolve) => setTimeout(resolve, 1200));
-      let evaluated = null;
+      const minDelay = new Promise((resolve) => setTimeout(resolve, 1000));
+      let apiResp = null;
 
-      if (!simulated && audioBlob && audioBlob.size > 0 && typeof options.evaluateAudio === 'function') {
+      if (typeof options.evaluateAudio === 'function') {
         try {
-          const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 7000));
-          const apiResult = await Promise.race([
-            options.evaluateAudio({ topic: CHECK_PROMPT, audioBlob, durationSec }),
+          const timeoutPromise = new Promise((resolve) =>
+            setTimeout(() => resolve({ ok: false, errorCode: 'timeout', message: 'Unable to analyze right now. Please tap to retry.' }), 22000)
+          );
+          apiResp = await Promise.race([
+            options.evaluateAudio({ topic: CHECK_PROMPT, audioBlob, durationSec, transcript: cleanTranscript }),
             timeoutPromise,
           ]);
-          if (apiResult && apiResult.pillars) {
-            evaluated = {
-              band: String(apiResult.band || '6.5'),
-              overall: Number(apiResult.scores?.overall || 74),
-              levelTag: state.level || 'Intermediate B1+',
-              wpm: apiResult.wpm || 128,
-              pillars: {
-                fluency: Number(apiResult.pillars.fluency || 72),
-                pronunciation: Number(apiResult.pillars.pronunciation || 78),
-                vocabulary: Number(apiResult.pillars.vocabulary || 68),
-                grammar: Number(apiResult.pillars.grammar || 76),
-              },
-              insight:
-                apiResult.verdict ||
-                'Good speaking pace. Reducing short pauses and adding stronger transition words will quickly push your score higher.',
-              transcript: apiResult.transcript || '',
-              source: 'ai',
-              skipped: false,
-            };
-          }
         } catch {
-          // Graceful fallback below
+          apiResp = { ok: false, errorCode: 'server_error', message: 'Unable to analyze right now. Please tap to retry.' };
         }
+      } else {
+        apiResp = { ok: false, errorCode: 'server_error', message: 'Unable to analyze right now. Please tap to retry.' };
       }
 
       await minDelay;
+      state.isAnalyzing = false;
 
-      if (!evaluated) {
-        const fb = levelFallbackBaseline(state.level);
-        evaluated = {
-          ...fb,
-          source: simulated ? 'simulated' : 'baseline',
+      if (apiResp && apiResp.ok && apiResp.analysis && apiResp.analysis.pillars) {
+        const a = apiResp.analysis;
+        const resolvedTranscript = String(a.transcript || cleanTranscript || '').trim();
+        if (countRealWords(resolvedTranscript) < 5) {
+          state.voiceError = {
+            code: 'too_short',
+            message: "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+          };
+          render();
+          return;
+        }
+        state.baselineScore = {
+          band: String(a.band),
+          overall: Number(a.scores?.overall ?? a.overall ?? 0),
+          levelTag: state.level || 'Measured',
+          wpm: Number(a.wpm || 0),
+          pillars: {
+            fluency: Number(a.pillars.fluency || 0),
+            pronunciation: Number(a.pillars.pronunciation || 0),
+            vocabulary: Number(a.pillars.vocabulary || 0),
+            grammar: Number(a.pillars.grammar || 0),
+          },
+          insight: String(a.verdict || ''),
+          transcript: resolvedTranscript,
+          source: 'ai',
           skipped: false,
         };
+        goToStep(8, 'forward');
+        return;
       }
 
-      state.isAnalyzing = false;
-      state.baselineScore = evaluated;
-      goToStep(8, 'forward');
+      if (apiResp && apiResp.errorCode === 'no_speech') {
+        state.voiceError = {
+          code: 'no_speech',
+          message: 'No speech detected. Check your microphone and try speaking again.',
+        };
+      } else if (apiResp && apiResp.errorCode === 'too_short') {
+        state.voiceError = {
+          code: 'too_short',
+          message: "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+        };
+      } else {
+        state.voiceError = {
+          code: 'server_error',
+          message: (apiResp && apiResp.message) || 'Unable to analyze right now. Please tap to retry.',
+        };
+      }
+      render();
     }
 
     function goToStep(nextStep, dir = 'forward') {
@@ -1021,6 +1097,36 @@
           return body;
         }
 
+        if (state.voiceError) {
+          body.innerHTML = `
+            <div class="sf-step-head">
+              <h2>Let's check your speaking baseline</h2>
+              <p>Tap or hold the mic and answer naturally—there are no wrong answers.</p>
+            </div>
+            <div class="sf-prompt-card">
+              <span class="sf-prompt-kicker">Speak for 10–15 seconds about:</span>
+              <p class="sf-prompt-text">${escapeHtml(CHECK_PROMPT)}</p>
+            </div>
+            <div class="sf-voice-error-box" role="alert">
+              <p>${escapeHtml(state.voiceError.message)}</p>
+              <div class="sf-voice-error-actions">
+                <button type="button" id="sfRetryVoiceBtn" class="sf-cta-btn">Try Again</button>
+                <button type="button" id="sfSkipErrorBtn" class="sf-text-link">Skip for now</button>
+              </div>
+            </div>
+          `;
+          body.querySelector('#sfRetryVoiceBtn')?.addEventListener('click', () => {
+            state.voiceError = null;
+            render();
+          });
+          body.querySelector('#sfSkipErrorBtn')?.addEventListener('click', () => {
+            state.voiceError = null;
+            state.baselineScore = { skipped: true, source: 'skipped' };
+            goToStep(9, 'forward');
+          });
+          return body;
+        }
+
         body.innerHTML = `
           <div class="sf-step-head">
             <h2>Let's check your speaking baseline</h2>
@@ -1035,8 +1141,13 @@
         const recorder = VoiceRecorder({
           durationSec: 15,
           onComplete: (res) => analyzeVoiceCheck(res),
+          onError: (err) => {
+            state.voiceError = err;
+            render();
+          },
           onSkip: () => {
-            state.baselineScore = { ...levelFallbackBaseline(state.level), skipped: true, source: 'skipped' };
+            state.voiceError = null;
+            state.baselineScore = { skipped: true, source: 'skipped' };
             goToStep(9, 'forward');
           },
         });
@@ -1045,9 +1156,13 @@
         return body;
       }
 
-      // Screen 8: Instant AI Speech Feedback
+      // Screen 8: Instant AI Speech Feedback (Real Data Only)
       if (state.step === 8) {
-        const score = state.baselineScore || levelFallbackBaseline(state.level);
+        const score = state.baselineScore;
+        if (!score || score.source !== 'ai') {
+          state.step = 7;
+          return renderStepBody();
+        }
         body.innerHTML = `
           <div class="sf-step-head">
             <h2>Your Speaking Baseline Report</h2>
@@ -1055,9 +1170,17 @@
           </div>
           <div class="sf-overall-badge-card">
             <span class="sf-band-badge">Band ${escapeHtml(score.band)}</span>
-            <strong class="sf-overall-line">${escapeHtml(String(score.overall))}/100 • ${escapeHtml(score.levelTag)}</strong>
+            <strong class="sf-overall-line">${escapeHtml(String(score.overall))}/100 • ${escapeHtml(String(score.wpm || '--'))} WPM</strong>
           </div>
           <div class="sf-rings-grid" id="sfScoreRingsGrid"></div>
+          ${
+            score.transcript
+              ? `<div class="sf-insight-card">
+                   <div class="sf-insight-head"><strong>What You Said</strong></div>
+                   <p>${escapeHtml(score.transcript)}</p>
+                 </div>`
+              : ''
+          }
           <div class="sf-insight-card">
             <div class="sf-insight-head">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>

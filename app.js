@@ -625,16 +625,23 @@
 
     const maxH = containerEl.classList.contains('voice-waveform-sm') ? 16 : 24;
     const minH = containerEl.classList.contains('voice-waveform-sm') ? 4 : 5;
-    let tick = 0;
+    let peakLevel = 0;
+    let activeFrames = 0;
+    containerEl._audioStats = { peakLevel: 0, activeFrames: 0 };
 
     function frame() {
-      tick += 0.16;
       if (analyser && dataArr) {
         analyser.getByteFrequencyData(dataArr);
+        let sum = 0;
+        for (let i = 0; i < dataArr.length; i++) sum += dataArr[i];
+        const avgAmp = dataArr.length ? sum / dataArr.length : 0;
+        if (avgAmp > peakLevel) peakLevel = avgAmp;
+        if (avgAmp > 7) activeFrames += 1;
+        containerEl._audioStats = { peakLevel, activeFrames };
       }
       bars.forEach((bar, i) => {
         const bin = dataArr ? dataArr[(i * 2 + 1) % dataArr.length] : 0;
-        const level = bin > 6 ? bin / 255 : 0.15 + 0.18 * Math.abs(Math.sin(tick + i * 0.7));
+        const level = bin > 6 ? bin / 255 : 0.14;
         const h = Math.round(minH + level * (maxH - minH));
         bar.style.height = `${h}px`;
       });
@@ -1181,29 +1188,64 @@
     if (onboardingCtrl || !window.VerboOnboarding?.createOnboardingController) return;
     onboardingCtrl = window.VerboOnboarding.createOnboardingController({
       onAlreadyHaveAccount: () => openAuthModal('login'),
-      evaluateAudio: async ({ topic, audioBlob, durationSec }) => {
-        if (!isServerAiActive() || !audioBlob || audioBlob.size === 0) return null;
+      evaluateAudio: async ({ topic, audioBlob, durationSec, transcript }) => {
+        if (!isServerAiActive()) {
+          return {
+            ok: false,
+            errorCode: 'server_error',
+            message: 'Unable to analyze right now. Please tap to retry.',
+          };
+        }
+        const hasAudio = Boolean(audioBlob && audioBlob.size > 0);
+        const cleanTranscript = String(transcript || '').trim();
+        if (!hasAudio && !cleanTranscript) {
+          return {
+            ok: false,
+            errorCode: 'no_speech',
+            message: 'No speech detected.',
+          };
+        }
         try {
           const form = new FormData();
           form.append('topic', topic || '15-second speaking baseline');
+          if (cleanTranscript) form.append('transcript', cleanTranscript);
           if (durationSec) form.append('duration_sec', String(durationSec));
           form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
-          const ext = audioExtensionForMime(audioBlob.type);
-          form.append('audio', audioBlob, `baseline.${ext}`);
+          if (hasAudio) {
+            const ext = audioExtensionForMime(audioBlob.type);
+            form.append('audio', audioBlob, `baseline.${ext}`);
+          }
           const res = await fetch(apiUrl('/api/evaluate'), {
             method: 'POST',
             headers: authHeaders(),
             body: form,
           });
-          if (!res.ok) return null;
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (res.status === 400 && (data.error === 'no_speech' || data.error === 'too_short')) {
+              return {
+                ok: false,
+                errorCode: data.error,
+                message: data.message || 'No speech detected.',
+              };
+            }
+            return {
+              ok: false,
+              errorCode: 'server_error',
+              message: 'Unable to analyze right now. Please tap to retry.',
+            };
+          }
           if (data.quota) {
             state.quota = data.quota;
             renderQuotaPill();
           }
-          return data.analysis || null;
+          return { ok: true, analysis: data.analysis || null };
         } catch {
-          return null;
+          return {
+            ok: false,
+            errorCode: 'server_error',
+            message: 'Unable to analyze right now. Please tap to retry.',
+          };
         }
       },
       onComplete: (payload) => {
@@ -2137,106 +2179,173 @@
     const avgConf = impromptuConfidences.length > 0
       ? impromptuConfidences.reduce((a, b) => a + b, 0) / impromptuConfidences.length
       : null;
+    const audioStats = $('impromptuWaveform')?._audioStats || null;
 
     await evaluateImpromptuResponse({
       text,
       audioBlob: impromptuAudioBlob,
       durationSec: elapsedSec,
       confidence: avgConf,
+      audioStats,
     });
   }
 
-  async function evaluateImpromptuResponse({ text, audioBlob, durationSec, confidence }) {
+  function countRealWordsClient(text) {
+    return String(text || '')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => /[A-Za-z0-9']/.test(w)).length;
+  }
+
+  function showImpromptuError(message, onRetry) {
+    $('impromptuErrorMsg').textContent = message;
+    $('impromptuErrorBox')?.classList.remove('hidden');
+    $('impromptuRecStatus').textContent = message;
+    const retryBtn = $('impromptuRetryBtn');
+    if (retryBtn) {
+      retryBtn.onclick = () => {
+        $('impromptuErrorBox')?.classList.add('hidden');
+        if (typeof onRetry === 'function') onRetry();
+      };
+    }
+  }
+
+  async function evaluateImpromptuResponse({ text, audioBlob, durationSec, confidence, audioStats }) {
+    $('impromptuErrorBox')?.classList.add('hidden');
     const cleanText = String(text || '').trim();
     const hasAudio = Boolean(audioBlob && audioBlob.size > 0);
-    if (!cleanText && !hasAudio) {
-      $('impromptuRecStatus').textContent = 'No speech detected—tap Speak and try again.';
+    const micWasSilent = Boolean(audioStats && audioStats.peakLevel < 6 && audioStats.activeFrames < 4);
+
+    if ((!cleanText && !hasAudio) || (micWasSilent && !cleanText)) {
+      showImpromptuError(
+        'No speech detected. Check your microphone and try speaking again.',
+        () => startImpromptuRecording()
+      );
       return;
     }
 
-    if (isServerAiActive()) {
-      const list = state.filteredTopics;
-      const activeTopic = list[state.topicIndex % list.length] || IMPROMPTU_TOPICS[0];
-      const startedAt = Date.now();
-      const baseLabel = hasAudio ? 'Analyzing your voice & pacing' : 'Evaluating your response';
-      $('impromptuRecStatus').textContent = `${baseLabel}... (0s)`;
-      $('insightsEmptyState')?.classList.add('hidden');
-      $('insightsContent')?.classList.add('hidden');
-      $('insightsLoadingShimmer')?.classList.remove('hidden');
-      const evalTick = setInterval(() => {
-        const sec = Math.floor((Date.now() - startedAt) / 1000);
-        $('impromptuRecStatus').textContent = `${baseLabel}... (${sec}s)`;
-      }, 1000);
-      try {
-        const form = new FormData();
-        form.append('topic', `${activeTopic.title}: ${activeTopic.prompt}`);
-        if (cleanText) form.append('transcript', cleanText);
-        if (durationSec) form.append('duration_sec', String(durationSec));
-        form.append('memory_json', JSON.stringify(state.sharedMemory || []));
-        form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
-        if (hasAudio) {
-          const ext = audioExtensionForMime(audioBlob.type);
-          form.append('audio', audioBlob, `impromptu.${ext}`);
-        }
-        const res = await fetch(apiUrl('/api/evaluate'), {
-          method: 'POST',
-          headers: authHeaders(),
-          body: form,
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.quota) {
-            state.quota = data.quota;
-            renderQuotaPill();
-          }
-          const analysis = data.analysis || {};
-          const resolvedText = (analysis.transcript || cleanText).trim();
-          if (resolvedText) {
-            $('impromptuTranscriptInput').value = resolvedText;
-            const box = $('impromptuTranscriptBox');
-            if (box) box.classList.remove('hidden');
-            state.lastSpokenText = resolvedText;
-          }
-          state.lastInsights = analysis;
-          renderInsightsCard(analysis, resolvedText);
-          recordPracticeSession({
-            mode: 'impromptu',
-            label: activeTopic.title,
-            analysis,
-          });
-          const totalSec = ((Date.now() - startedAt) / 1000).toFixed(1);
-          $('impromptuRecStatus').textContent = `Speech Report ready (${totalSec}s).`;
-          return;
-        }
-        if (res.status === 429) {
-          const errData = await res.json().catch(() => ({}));
-          if (errData.quota) {
-            state.quota = errData.quota;
-            renderQuotaPill();
-          }
-          $('impromptuRecStatus').textContent = errData.detail || 'Daily AI quota reached.';
-          if (errData.error === 'DAILY_QUOTA_EXCEEDED' && state.quota?.tier !== 'pro') {
-            openPaywallModal(errData.detail);
-          }
-          if (cleanText) {
-            evaluateImpromptuText(cleanText, durationSec, confidence);
-          }
-          return;
-        }
-      } catch (err) {
-        console.warn('Server audio evaluation failed, falling back to local engine:', err);
-      } finally {
-        clearInterval(evalTick);
-        $('insightsLoadingShimmer')?.classList.add('hidden');
-      }
+    if (cleanText && countRealWordsClient(cleanText) < 5) {
+      showImpromptuError(
+        "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+        () => startImpromptuRecording()
+      );
+      return;
     }
 
-    if (cleanText) {
-      evaluateImpromptuText(cleanText, durationSec, confidence);
-      $('impromptuRecStatus').textContent = 'Speech Report ready.';
-    } else {
-      $('impromptuRecStatus').textContent =
-        'No speech detected—please tap Speak and answer clearly.';
+    if (!isServerAiActive()) {
+      showImpromptuError(
+        'Unable to analyze right now. Please tap to retry.',
+        () => evaluateImpromptuResponse({ text: cleanText, audioBlob, durationSec, confidence, audioStats })
+      );
+      return;
+    }
+
+    const list = state.filteredTopics;
+    const activeTopic = list[state.topicIndex % list.length] || IMPROMPTU_TOPICS[0];
+    const startedAt = Date.now();
+    const baseLabel = hasAudio ? 'Analyzing your voice & pacing' : 'Evaluating your response';
+    $('impromptuRecStatus').textContent = `${baseLabel}... (0s)`;
+    $('insightsEmptyState')?.classList.add('hidden');
+    $('insightsContent')?.classList.add('hidden');
+    $('insightsLoadingShimmer')?.classList.remove('hidden');
+    const evalTick = setInterval(() => {
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      $('impromptuRecStatus').textContent = `${baseLabel}... (${sec}s)`;
+    }, 1000);
+    try {
+      const form = new FormData();
+      form.append('topic', `${activeTopic.title}: ${activeTopic.prompt}`);
+      if (cleanText) form.append('transcript', cleanText);
+      if (durationSec) form.append('duration_sec', String(durationSec));
+      form.append('memory_json', JSON.stringify(state.sharedMemory || []));
+      form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
+      if (hasAudio) {
+        const ext = audioExtensionForMime(audioBlob.type);
+        form.append('audio', audioBlob, `impromptu.${ext}`);
+      }
+      const res = await fetch(apiUrl('/api/evaluate'), {
+        method: 'POST',
+        headers: authHeaders(),
+        body: form,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.quota) {
+          state.quota = data.quota;
+          renderQuotaPill();
+        }
+        const analysis = data.analysis || {};
+        const resolvedText = (analysis.transcript || cleanText).trim();
+        if (countRealWordsClient(resolvedText) < 5) {
+          showImpromptuError(
+            "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+            () => startImpromptuRecording()
+          );
+          return;
+        }
+        if (resolvedText) {
+          $('impromptuTranscriptInput').value = resolvedText;
+          const box = $('impromptuTranscriptBox');
+          if (box) box.classList.remove('hidden');
+          state.lastSpokenText = resolvedText;
+        }
+        state.lastInsights = analysis;
+        renderInsightsCard(analysis, resolvedText);
+        recordPracticeSession({
+          mode: 'impromptu',
+          label: activeTopic.title,
+          analysis,
+        });
+        const totalSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+        $('impromptuRecStatus').textContent = `Speech Report ready (${totalSec}s).`;
+        return;
+      }
+
+      const errData = await res.json().catch(() => ({}));
+      if (res.status === 400 && errData.error === 'no_speech') {
+        showImpromptuError(
+          'No speech detected. Check your microphone and try speaking again.',
+          () => startImpromptuRecording()
+        );
+        return;
+      }
+      if (res.status === 400 && errData.error === 'too_short') {
+        showImpromptuError(
+          "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
+          () => startImpromptuRecording()
+        );
+        return;
+      }
+      if (res.status === 429) {
+        if (errData.quota) {
+          state.quota = errData.quota;
+          renderQuotaPill();
+        }
+        showImpromptuError(
+          errData.detail || 'Daily AI quota reached.',
+          () => evaluateImpromptuResponse({ text: cleanText, audioBlob, durationSec, confidence, audioStats })
+        );
+        if (errData.error === 'DAILY_QUOTA_EXCEEDED' && state.quota?.tier !== 'pro') {
+          openPaywallModal(errData.detail);
+        }
+        return;
+      }
+
+      showImpromptuError(
+        'Unable to analyze right now. Please tap to retry.',
+        () => evaluateImpromptuResponse({ text: cleanText, audioBlob, durationSec, confidence, audioStats })
+      );
+    } catch {
+      showImpromptuError(
+        'Unable to analyze right now. Please tap to retry.',
+        () => evaluateImpromptuResponse({ text: cleanText, audioBlob, durationSec, confidence, audioStats })
+      );
+    } finally {
+      clearInterval(evalTick);
+      $('insightsLoadingShimmer')?.classList.add('hidden');
+      if (!state.lastInsights) {
+        $('insightsEmptyState')?.classList.remove('hidden');
+      }
     }
   }
 
