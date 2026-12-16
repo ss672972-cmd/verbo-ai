@@ -15,6 +15,7 @@ STATIC_FILES = [
     "styles.css",
     "avatars.js",
     "engine.js",
+    "home.js",
     "onboarding.js",
     "app.js",
     "manifest.webmanifest",

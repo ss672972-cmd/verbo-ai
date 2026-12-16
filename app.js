@@ -52,7 +52,7 @@
 
   const DEFAULT_SETTINGS = {
     theme: 'light',
-    activeView: 'impromptu',
+    activeView: 'home',
     practiceMode: 'auto',
     autoSpeak: true,
     autoMemory: true,
@@ -84,6 +84,8 @@
     topicCategory: 'All',
     filteredTopics: [...IMPROMPTU_TOPICS],
     topicIndex: 0,
+    homeHeroOffset: 0,
+    homeHeroTopic: null,
     lastInsights: null,
     lastVoiceMeta: null,
     pendingChatAudioBlob: null,
@@ -196,6 +198,10 @@
       state.settings.theme = 'light';
       state.settings.themeMigratedV3 = true;
     }
+    if (!loadedSettings.homeMigratedV4) {
+      state.settings.activeView = 'home';
+      state.settings.homeMigratedV4 = true;
+    }
     delete state.settings.geminiApiKey;
     delete state.settings.geminiModel;
 
@@ -208,9 +214,6 @@
       ...DEFAULT_ONBOARDING,
       ...loadedOnboarding,
     };
-    if (state.onboarding.status === 'pending') {
-      state.settings.activeView = 'impromptu';
-    }
 
     const savedActive = loadJson(STORAGE_KEYS.activeAvatarId, null);
     state.activeAvatarId = state.avatars.some((a) => a.id === savedActive)
@@ -302,23 +305,59 @@
     applyTheme();
   }
 
+  function launchImpromptuTopic(topic) {
+    if (topic) {
+      const cat = topic.category || 'All';
+      state.topicCategory = cat;
+      state.filteredTopics = cat === 'All'
+        ? [...IMPROMPTU_TOPICS]
+        : IMPROMPTU_TOPICS.filter((t) => t.category === cat);
+      const foundIdx = state.filteredTopics.findIndex((t) => t.id === topic.id);
+      state.topicIndex = foundIdx >= 0 ? foundIdx : 0;
+      renderTopicFilters();
+      renderActiveTopic();
+    }
+    switchView('impromptu');
+  }
+
+  function renderHome() {
+    if (!window.VerboHome?.renderHomeDashboard) return;
+    const res = window.VerboHome.renderHomeDashboard({
+      learnerProfile: state.learnerProfile,
+      sessions: state.sessions,
+      allTopics: IMPROMPTU_TOPICS,
+      heroOffset: state.homeHeroOffset,
+      onLaunchTopic: launchImpromptuTopic,
+      onOpenSpeakingTab: () => switchView('roleplay'),
+      onOpenAccentTab: () => switchView('accent'),
+      onOpenTopicsBank: () => switchView('impromptu'),
+      onOpenProgressTab: () => switchView('progress'),
+    });
+    if (res && res.heroTopic) {
+      state.homeHeroTopic = res.heroTopic;
+    }
+  }
+
   function switchView(viewName) {
     state.settings.activeView = viewName;
     persistAll();
 
+    $('viewHome')?.classList.toggle('hidden', viewName !== 'home');
     $('viewImpromptu').classList.toggle('hidden', viewName !== 'impromptu');
     $('viewRoleplay').classList.toggle('hidden', viewName !== 'roleplay');
     $('viewAccentLab').classList.toggle('hidden', viewName !== 'accent');
     $('viewProgress').classList.toggle('hidden', viewName !== 'progress');
     $('viewProfile')?.classList.toggle('hidden', viewName !== 'profile');
 
-    $('navImpromptuBtn').classList.toggle('active', viewName === 'impromptu');
+    $('navHomeBtn')?.classList.toggle('active', viewName === 'home' || viewName === 'impromptu');
     $('navRoleplayBtn').classList.toggle('active', viewName === 'roleplay');
     $('navAccentBtn').classList.toggle('active', viewName === 'accent');
     $('navProgressBtn').classList.toggle('active', viewName === 'progress');
     $('navProfileBtn')?.classList.toggle('active', viewName === 'profile');
 
-    if (viewName === 'progress') {
+    if (viewName === 'home') {
+      renderHome();
+    } else if (viewName === 'progress') {
       renderProgressView();
     } else if (viewName === 'profile') {
       renderProfileView();
@@ -922,6 +961,7 @@
     };
     persistAll();
     renderTranscript();
+    renderHome();
     if (state.settings.activeView === 'profile') {
       renderProfileView();
     }
@@ -1018,7 +1058,8 @@
         renderQuickPrompts();
         renderProfileView();
         renderProgressView();
-        switchView('impromptu');
+        renderHome();
+        switchView('home');
       },
     });
   }
@@ -1320,8 +1361,9 @@
       closeSettingsModal();
       renderRoleplayAll();
       renderProgressView();
+      renderHome();
       checkServerHealth();
-      switchView('impromptu');
+      switchView('home');
       if (onboardingCtrl) onboardingCtrl.open(1);
       else openAuthModal('welcome');
     } catch (err) {
@@ -1365,6 +1407,7 @@
       persistAll();
       renderStreakPill();
       renderMemoryPanel();
+      renderHome();
       if (state.settings.activeView === 'progress') renderProgressView();
       if (state.settings.activeView === 'profile') renderProfileView();
       await pushCloudState();
@@ -1423,6 +1466,7 @@
             email: String(state.learnerProfile?.email || state.authUser.email || '').trim(),
           };
           persistAll();
+          renderHome();
           if (state.settings.activeView === 'profile') {
             renderProfileView();
           }
@@ -3219,6 +3263,7 @@
 
     persistAll();
     renderStreakPill();
+    renderHome();
     if (state.settings.activeView === 'progress') {
       renderProgressView();
     } else if (state.settings.activeView === 'profile') {
@@ -3728,7 +3773,8 @@
     if ($('loginOtpInput')) $('loginOtpInput').value = '';
     closeSettingsModal();
     renderCloudSyncPanel();
-    switchView('impromptu');
+    renderHome();
+    switchView('home');
     if (onboardingCtrl) onboardingCtrl.open(1);
     else openAuthModal('welcome');
     checkServerHealth();
@@ -3736,12 +3782,25 @@
 
   function bindEvents() {
     // Mode Navigation
-    $('navImpromptuBtn').addEventListener('click', () => switchView('impromptu'));
+    $('navHomeBtn')?.addEventListener('click', () => switchView('home'));
     $('navRoleplayBtn').addEventListener('click', () => switchView('roleplay'));
     $('navAccentBtn').addEventListener('click', () => switchView('accent'));
     $('navProgressBtn').addEventListener('click', () => switchView('progress'));
     $('navProfileBtn')?.addEventListener('click', () => switchView('profile'));
     $('streakPillBtn').addEventListener('click', () => switchView('progress'));
+
+    // Home Dashboard
+    $('impromptuBackHomeBtn')?.addEventListener('click', () => switchView('home'));
+    $('homeStartSpeakingBtn')?.addEventListener('click', () => launchImpromptuTopic(state.homeHeroTopic));
+    $('homeSwapTopicBtn')?.addEventListener('click', () => {
+      state.homeHeroOffset = (state.homeHeroOffset || 0) + 1;
+      renderHome();
+    });
+    $('homeSnapshotDetailsBtn')?.addEventListener('click', () => switchView('progress'));
+    $('homeSnapshotRunBtn')?.addEventListener('click', () => launchImpromptuTopic(state.homeHeroTopic));
+    $('homeStudioSpeakBtn')?.addEventListener('click', () => switchView('roleplay'));
+    $('homeStudioAccentBtn')?.addEventListener('click', () => switchView('accent'));
+    $('homeStudioTopicsBtn')?.addEventListener('click', () => switchView('impromptu'));
 
     // Topbar
     $('themeToggleBtn').addEventListener('click', toggleTheme);
@@ -3869,6 +3928,7 @@
       state.learnerProfile = { ...(state.learnerProfile || DEFAULT_LEARNER_PROFILE), goal: btn.dataset.goal };
       syncSetupFormFromState();
       persistAll();
+      renderHome();
     });
     $('levelChoicesGrid')?.addEventListener('click', (ev) => {
       const btn = ev.target.closest('.choice-pill');
@@ -3877,6 +3937,7 @@
       syncSetupFormFromState();
       renderQuickPrompts();
       persistAll();
+      renderHome();
     });
     $('nativeLangSelect')?.addEventListener('change', (ev) => {
       state.learnerProfile = {
@@ -4018,6 +4079,7 @@
       state.sessions = [];
       persistAll();
       renderProgressView();
+      renderHome();
     });
     $('saveSharedMemoryBtn').addEventListener('click', () => {
       state.sharedMemory = $('sharedMemoryTextarea')
@@ -4073,7 +4135,8 @@
       initState();
       closeSettingsModal();
       renderRoleplayAll();
-      switchView(state.settings.activeView || 'impromptu');
+      renderHome();
+      switchView(state.settings.activeView || 'home');
       if (onboardingCtrl) onboardingCtrl.open(1);
     });
 
@@ -4114,7 +4177,8 @@
   initAccentLab();
   renderRoleplayAll();
   switchRoleplayPane('chat');
-  switchView(state.settings.activeView || 'impromptu');
+  renderHome();
+  switchView(state.settings.activeView || 'home');
   bindEvents();
   checkSpeechSupport();
   checkServerHealth();

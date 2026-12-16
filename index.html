@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#f6f5f1" />
+  <meta name="theme-color" content="#f8fafc" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Verbo AI" />
@@ -18,20 +18,24 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Bar -->
+    <!-- Minimal Sticky Header -->
     <header class="topbar">
       <div class="topbar-brand">
         <div class="brand-mark" aria-hidden="true">V</div>
-        <div>
-          <h1 class="brand-title">Verbo AI</h1>
+        <div class="topbar-brand-copy">
+          <div class="brand-title-row">
+            <h1 class="brand-title">Verbo AI</h1>
+            <span id="topbarLevelPill" class="level-pill">B1 Intermediate</span>
+          </div>
+          <p id="topbarGreeting" class="brand-greeting">Good afternoon · Ready to speak?</p>
         </div>
       </div>
 
-      <!-- 4-Mode Primary Navigation -->
-      <nav class="mode-nav" aria-label="Practice Modes">
-        <button id="navImpromptuBtn" class="mode-tab active" type="button" data-view="impromptu">
-          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-          <span>60s Check</span>
+      <!-- 5-Mode Primary Navigation (Home Default) -->
+      <nav class="mode-nav" aria-label="Primary Navigation">
+        <button id="navHomeBtn" class="mode-tab active" type="button" data-view="home">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Home</span>
         </button>
         <button id="navRoleplayBtn" class="mode-tab" type="button" data-view="roleplay">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
@@ -52,12 +56,12 @@
       </nav>
 
       <div class="topbar-actions">
-        <button id="streakPillBtn" class="pill-btn" type="button" title="Daily practice streak — open Progress">
+        <button id="streakPillBtn" class="pill-btn pill-btn-streak" type="button" title="Daily practice streak — open Progress">
           <svg class="ui-icon ui-icon-warm" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
           <span id="topbarStreakText">0d</span>
         </button>
 
-        <button id="quotaPillBtn" class="pill-btn" type="button" title="Daily AI credits &amp; Verbo AI Pro">
+        <button id="quotaPillBtn" class="pill-btn pill-btn-credits" type="button" title="Daily AI credits &amp; Verbo AI Pro">
           <svg class="ui-icon ui-icon-accent" viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           <span id="topbarQuotaText">--/--</span>
         </button>
@@ -81,8 +85,134 @@
       </div>
     </header>
 
+    <!-- VIEW 0: Verbo AI Home Dashboard (Default Landing) -->
+    <section id="viewHome" class="view-container active-view" aria-label="Home Dashboard">
+      <div class="home-layout">
+        <!-- 1. Hero Action Card: Today's 60-Second Sprint -->
+        <article class="home-hero-card">
+          <div class="home-hero-top">
+            <span id="homeHeroCategory" class="home-hero-cat">Job Interviews</span>
+            <span class="home-hero-time">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+              <span>1 min</span>
+            </span>
+          </div>
+          <div class="home-hero-body">
+            <span class="home-hero-kicker">Today's 60-Second Sprint</span>
+            <h2 id="homeHeroTitle" class="home-hero-title">Tell Me About Yourself in 60 Seconds</h2>
+            <p id="homeHeroCue" class="home-hero-cue">Structure: Present -> Past proof -> Future fit (avoid reciting your entire resume).</p>
+          </div>
+          <div class="home-hero-actions">
+            <button id="homeStartSpeakingBtn" class="btn home-hero-cta" type="button">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              <span>Start Speaking</span>
+            </button>
+            <button id="homeSwapTopicBtn" class="btn home-swap-btn" type="button" title="Swap to another prompt">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+              <span>Swap Topic</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- 2. Daily Habit & Momentum Bar -->
+        <section class="panel home-momentum-card" aria-label="Daily Habit and Momentum">
+          <div class="home-momentum-left">
+            <div class="home-momentum-head">
+              <span class="home-section-label">Daily Goal Progress</span>
+              <span id="homeGoalDoneBadge" class="home-goal-badge hidden">Goal Met</span>
+            </div>
+            <strong id="homeGoalProgressText" class="home-goal-value">0 / 10 mins today</strong>
+            <div id="homeGoalSegments" class="home-segments" aria-hidden="true"></div>
+          </div>
+          <div class="home-momentum-right">
+            <span class="home-section-label">This Week</span>
+            <div id="homeWeekDots" class="home-week-dots" aria-label="Monday to Sunday practice activity"></div>
+          </div>
+        </section>
+
+        <!-- 3. Your Fluency Snapshot (4-Pillar Breakdown) -->
+        <section class="panel home-snapshot-card" aria-label="Your Fluency Snapshot">
+          <div class="home-card-header">
+            <div>
+              <h2>Your Fluency Snapshot</h2>
+              <span id="homeSnapSource" class="home-card-sub">4-pillar clarity overview</span>
+            </div>
+            <button id="homeSnapshotDetailsBtn" class="home-link-btn" type="button">Details →</button>
+          </div>
+
+          <div id="homeSnapshotEmpty" class="home-snapshot-empty">
+            <p>Record your first 60s check to unlock your live fluency breakdown.</p>
+            <button id="homeSnapshotRunBtn" class="btn btn-primary btn-sm" type="button">Run Check</button>
+          </div>
+
+          <div id="homeSnapshotBody" class="home-snapshot-body hidden">
+            <div class="home-snap-left">
+              <strong id="homeSnapBand" class="home-snap-band">Band 6.5</strong>
+              <span id="homeSnapRating" class="home-snap-rating">B1+ · 74/100</span>
+            </div>
+            <div class="home-snap-bars">
+              <div class="home-skill-row">
+                <div class="home-skill-meta"><span>Fluency</span><strong id="homeSnapFluencyVal">--%</strong></div>
+                <div class="home-skill-track"><div id="homeSnapFluencyBar" class="home-skill-fill"></div></div>
+              </div>
+              <div class="home-skill-row">
+                <div class="home-skill-meta"><span>Pronunciation</span><strong id="homeSnapPronVal">--%</strong></div>
+                <div class="home-skill-track"><div id="homeSnapPronBar" class="home-skill-fill is-emerald"></div></div>
+              </div>
+              <div class="home-skill-row">
+                <div class="home-skill-meta"><span>Grammar</span><strong id="homeSnapGrammarVal">--%</strong></div>
+                <div class="home-skill-track"><div id="homeSnapGrammarBar" class="home-skill-fill"></div></div>
+              </div>
+              <div class="home-skill-row">
+                <div class="home-skill-meta"><span>Vocabulary</span><strong id="homeSnapVocabVal">--%</strong></div>
+                <div class="home-skill-track"><div id="homeSnapVocabBar" class="home-skill-fill is-emerald"></div></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Practice Studio (Horizontal 3-Card Interactive Row) -->
+        <section class="home-studio-section" aria-label="Practice Studio">
+          <div class="home-studio-strip">
+            <button id="homeStudioSpeakBtn" class="home-studio-card" type="button">
+              <span class="home-studio-ic" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
+              </span>
+              <strong>Live AI Roleplay</strong>
+              <span>Back-and-forth conversation</span>
+            </button>
+
+            <button id="homeStudioAccentBtn" class="home-studio-card" type="button">
+              <span class="home-studio-ic is-emerald" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+              </span>
+              <strong>Accent &amp; Clarity</strong>
+              <span>Pronunciation drills</span>
+            </button>
+
+            <button id="homeStudioTopicsBtn" class="home-studio-card" type="button">
+              <span class="home-studio-ic is-amber" aria-hidden="true">
+                <svg class="ui-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </span>
+              <strong>60s Topic Bank</strong>
+              <span>24+ curated prompts</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 5. Smart Topic Queue -->
+        <section class="panel home-queue-card" aria-label="Smart Topic Queue">
+          <div class="home-card-header">
+            <h2 id="homeQueueHeading">Up Next for Your Goal</h2>
+            <span class="muted-tag">3 Picks</span>
+          </div>
+          <div id="homeTopicQueueList" class="home-queue-list"></div>
+        </section>
+      </div>
+    </section>
+
     <!-- VIEW 1: 60-Second Magic (Impromptu Speaking) -->
-    <section id="viewImpromptu" class="view-container active-view" aria-label="60-Second Magic">
+    <section id="viewImpromptu" class="view-container hidden" aria-label="60-Second Magic">
       <div id="onboardingBanner" class="onboarding-banner hidden" role="region" aria-label="60-Second Onboarding Diagnostic">
         <div class="onboarding-banner-copy">
           <span class="diag-pill">Step 1 · 60s Diagnostic</span>
@@ -98,7 +228,13 @@
         <!-- Left: Topic Deck + 60s Timer + Recording Controls -->
         <div class="panel impromptu-stage">
           <div class="panel-header">
-            <h2>60-Second Speaking Check</h2>
+            <div class="impromptu-head-left">
+              <button id="impromptuBackHomeBtn" class="btn btn-ghost btn-xs" type="button" aria-label="Back to Home">
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+                <span>Home</span>
+              </button>
+              <h2>60-Second Speaking Check</h2>
+            </div>
             <button id="shuffleTopicBtn" class="btn btn-secondary btn-sm" type="button">New Topic</button>
           </div>
 
@@ -1270,6 +1406,7 @@
   <script src="/config.js"></script>
   <script src="/avatars.js"></script>
   <script src="/engine.js"></script>
+  <script src="/home.js"></script>
   <script src="/onboarding.js"></script>
   <script src="/app.js"></script>
 </body>

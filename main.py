@@ -36,6 +36,7 @@ PUBLIC_FILES = {
     "index.html": "text/html; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
     "config.js": "application/javascript; charset=utf-8",
+    "home.js": "application/javascript; charset=utf-8",
     "onboarding.js": "application/javascript; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
     "engine.js": "application/javascript; charset=utf-8",

@@ -57,6 +57,10 @@ def test_health_and_static_security(monkeypatch):
     assert cfg_res.status_code == 200
     assert "VERBO_CONFIG" in cfg_res.text
 
+    home_res = client.get("/home.js")
+    assert home_res.status_code == 200
+    assert "VerboHome" in home_res.text
+
     onb_res = client.get("/onboarding.js")
     assert onb_res.status_code == 200
     assert "VerboOnboarding" in onb_res.text
