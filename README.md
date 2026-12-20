@@ -1,63 +1,62 @@
-# Stimuler Studio — Speaking & Listening Coach
+# Verbo AI — English Speaking & Listening Coach
 
-A zero-cost, zero-npm-dependency local speaking & listening coach built for realistic English fluency, neural voice roleplay, and Indian-accent clarity drills.
+Verbo AI is an AI English speaking coach: out-loud speaking practice with an AI tutor, roleplay partners, a pronunciation/accent lab, spoken word-bank review, an IELTS Writing evaluator, a daily adaptive plan, and hands-free "Call Sarah". It ships as a PWA and as Capacitor wrappers for Android and iOS.
+
+The backend is a Python **FastAPI** service (`main.py`) with a plain HTML/JS frontend (`index.html`, `app.js`, `engine.js`, `home.js`, `onboarding.js`, `plan.js`, `wordbank.js`, `call.js`, `writing.js`, `avatars.js`). Gemini provides coaching and feedback, `edge-tts` provides neural voices, with optional Supabase auth/sync, RevenueCat subscriptions and a local SQLite quota guard.
 
 ## Quick Start
 
-Requires Node.js (tested on Node v24.19.0) and Python `edge-tts` (`python3 -m edge_tts`), with **zero `npm install`** needed:
+From the project root:
 
 ```bash
-cd /Users/raaz/.gemini/antigravity/scratch/english-practice-app
-node server.js
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env   # add GEMINI_API_KEY for AI feedback
+.venv/bin/uvicorn main:app --host 127.0.0.1 --port 3456
 ```
 
-Then open:
+Open `http://127.0.0.1:3456`. Without `GEMINI_API_KEY` the app still serves the UI and uses local heuristic scoring for speaking practice.
 
-- `http://localhost:3456` (or `http://127.0.0.1:3456`)
+Environment variables are documented in `.env.example` (Gemini key/model, port/host, daily quota limits, CORS origins, Supabase, RevenueCat, support email).
 
-Optional environment variables:
+### Tests
 
 ```bash
-PORT=4000 node server.js
+GEMINI_API_KEY=test-key .venv/bin/python -m pytest -q
 ```
 
-## Features
+### Mobile bundle (Capacitor)
 
-1. **Real Neural Edge TTS Backend (`POST /api/tts`)**
-   - Uses `python3 -m edge_tts` on the local Node server to generate crisp MP3 audio (`audio/mpeg`) with zero API key, cached in memory in the browser for instant replay.
-   - Whitelisted neural voices:
-     - `en-US-AvaNeural` (Sarah — Warm US Coach)
-     - `en-US-AndrewNeural` (Alex — Crisp US Screener)
-     - `en-GB-SoniaNeural` (Emily — UK Client)
-     - `en-IN-NeerjaNeural` (Dr. Mehta — Indian English Clinical Lead)
-     - `en-IN-PrabhatNeural` (Rohan — Indian English Partner)
-   - Supports `0.75x`–`1.25x` rate control and `0.85x` slow replay.
+```bash
+python3 scripts/prepare_mobile_www.py
+npx cap sync
+```
 
-2. **Mode 1: 60-Second Magic (Impromptu Speaking)**
-   - 24 curated prompts across **AI Interviews**, **Client Discovery**, **IELTS / TOEFL Cue Cards**, and **Everyday Opinions**, with category filter & shuffle.
-   - Circular 60-second countdown timer + simultaneous `MediaRecorder` audio capture + `SpeechRecognition` (`en-IN`) live transcript (plus typed fallback).
-   - Instant **Stimuler Speech Insights Card**:
-     - Estimated Speaking Band (`4.5`–`9.0`) & Overall Score (`/100`)
-     - 4 Pillar Sub-scores: **Fluency & Pacing**, **Pronunciation & Clarity**, **Grammar Accuracy**, **Vocabulary & Naturalness**
-     - Filler word count, WPM, **Play My Recording** audio bar, and **🔊 Hear Native Rewrite** via Neural TTS.
+This copies the web assets into `www/` and writes `www/config.js` from `VERBO_API_BASE_URL` (or `STIMULER_API_BASE_URL`), `REVENUECAT_APPLE_API_KEY` and `REVENUECAT_GOOGLE_API_KEY`.
 
-3. **Mode 2: Roleplay Partners (Voice-First Dialogue)**
-   - Preloaded partners: **Sarah — Stimuler AI Coach**, **Alex — AI Platform Screener**, **Emily — UK Freelance Client**, **Dr. Mehta — Clinical Team Lead**, and **Rohan — Indian English Partner**, plus full Create/Edit/Delete custom partners.
-   - **Listening Practice Mode** toggle hides partner text bubbles until you tap **Reveal Text** or reply, with `0.85x Slow` replay.
-   - Persistent `localStorage` conversation transcripts and editable **Partner Memory Notes** + `.md` session export.
+## API (FastAPI)
 
-4. **Mode 3: Accent & Clarity Lab**
-   - Compare your own `MediaRecorder` voice playback side-by-side against `edge-tts` native models (`1.0x` / `0.85x Slow`).
-   - Word-by-word clarity alignment and targeted Indian-English tips (`V/W`, `TH/D`, `-ed` endings, word stress, pacing).
-
-5. **Optional Gemini API Mode**
-   - Works out-of-the-box at `$0` using the built-in heuristic coach & dialogue engine, or optionally accepts a Google AI Studio Gemini API key in **Settings** (stored only in browser `localStorage`) while still speaking replies via `edge-tts`.
+- `GET /api/health` — service health
+- `GET /api/quota`, `POST /api/quota/reward-ad` — daily AI quota and rewarded-ad turns
+- `GET /api/subscription`, `POST /api/webhooks/revenuecat` — subscription status and RevenueCat webhook
+- `POST /api/auth/email/otp`, `POST /api/auth/email/verify` — email OTP sign-in (Supabase when configured)
+- `GET /api/sync/state`, `POST /api/sync/state`, `DELETE /api/account` — optional Supabase cloud sync
+- `POST /api/evaluate` — evaluate recorded speech and return band/pillar feedback
+- `POST /api/roleplay` — multi-turn roleplay partner reply
+- `POST /api/drill` — accent/clarity drill feedback
+- `POST /api/ielts-writing` — IELTS Writing Task 1/2 evaluation
+- `POST /api/tts` — neural speech via Gemini TTS with Edge TTS fallback and caching
+- `GET /privacy`, `GET /terms`, `GET /phone` — legal and contact pages
 
 ## Files
 
-- `server.js` — Zero-dependency Node.js static server + `GET /api/health` + `POST /api/tts` (`edge-tts` MP3 synthesis)
-- `index.html` — 3-mode Stimuler Studio UI + Partner/Settings modals
-- `styles.css` — Dark/Light theme styling with zero external CDN dependencies
-- `avatars.js` — 5 neural voices, 5 starter partners, 24 impromptu topics, and 6 accent drills
-- `engine.js` — 4-pillar Stimuler scoring & Band estimator, Indian-English phrasing/grammar coach, local dialogue engine, Gemini API client, and pronunciation alignment
-- `app.js` — Neural TTS blob cache & `Audio()` playback, 60-second timer + `MediaRecorder`, Listening Mode, `localStorage` persistence, and Markdown export
+- `main.py` — FastAPI app, routes, static serving, quota/auth/sync wiring
+- `backend/schemas.py` — Pydantic request/response contracts
+- `backend/gemini_service.py` — Gemini coaching, evaluation, roleplay and TTS calls
+- `backend/tts_service.py` — voice allowlist and TTS cache
+- `backend/quota_service.py` — SQLite-backed daily quota and burst limit
+- `backend/supabase_service.py` — optional Supabase auth and state sync
+- `index.html`, `styles.css` — app shell and styling
+- `app.js`, `engine.js`, `home.js`, `onboarding.js`, `plan.js`, `wordbank.js`, `call.js`, `writing.js`, `avatars.js` — frontend modules
+- `scripts/prepare_mobile_www.py` — builds `www/` for Capacitor (`android/`, `ios/`)
+- `Dockerfile`, `fly.toml`, `render.yaml`, `Procfile` — deployment configs

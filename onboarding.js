@@ -176,6 +176,7 @@
     const track = document.createElement('div');
     track.className = 'sf-progress-track';
     track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', 'Onboarding progress');
     track.setAttribute('aria-valuemin', '1');
     track.setAttribute('aria-valuemax', String(totalSteps));
     track.setAttribute('aria-valuenow', String(step));

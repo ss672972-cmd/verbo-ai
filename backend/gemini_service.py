@@ -10,7 +10,14 @@ from typing import Any, Dict, List, Optional
 
 from google import genai
 
-from backend.schemas import DrillEvalResult, RoleplayEvalResult, SpeechEvalResult
+from backend.schemas import (
+    DrillEvalResult,
+    ReadingPassageResult,
+    RoleplayEvalResult,
+    SpeakingModelAnswerResult,
+    SpeechEvalResult,
+    WritingEvalResult,
+)
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 TRANSCRIBE_MODEL = "gemini-3.5-transcribe"
@@ -128,8 +135,12 @@ def _compute_text_metrics(transcript: str, duration_sec: Optional[float], model_
     }
 
 
+def get_api_key() -> str:
+    return (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_GEMINI_API_KEY") or "").strip()
+
+
 def _build_client(api_version: Optional[str] = None) -> genai.Client:
-    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    api_key = get_api_key()
     if not api_key:
         raise GeminiConfigError("GEMINI_API_KEY is not configured on the server.")
     if api_version:
@@ -163,7 +174,7 @@ class GeminiAudioCoachService:
     """Evaluates real spoken audio and roleplay turns via fast Gemini models."""
 
     def is_configured(self) -> bool:
-        return bool((os.getenv("GEMINI_API_KEY") or "").strip())
+        return bool(get_api_key())
 
     def current_model(self) -> str:
         return resolve_model_name(None)
@@ -214,9 +225,7 @@ class GeminiAudioCoachService:
         else:
             input_payload = prompt_text
 
-        gen_cfg: Dict[str, Any] = {"max_output_tokens": 1100}
-        if candidate in ("gemini-3.5-flash-lite", "gemini-4-hydrogen"):
-            gen_cfg["thinking_level"] = "low"
+        gen_cfg: Dict[str, Any] = {"max_output_tokens": 1100, "thinking_level": "low"}
 
         interaction = client.interactions.create(
             model=candidate,
@@ -466,6 +475,218 @@ class GeminiAudioCoachService:
             "usedAudio": bool(audio_bytes),
             "reply": parsed.reply.strip(),
             "analysis": analysis,
+        }
+
+    async def evaluate_ielts_writing(
+        self,
+        *,
+        task_type: str,
+        prompt: str,
+        essay: str,
+        time_spent_sec: Optional[float] = None,
+        learner_profile: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        profile = learner_profile or {}
+        learner_name = str(profile.get("name") or "").strip() or "the learner"
+        learner_goal = str(profile.get("goal") or "").strip() or "IELTS"
+        word_count = count_real_words(essay)
+        if word_count < 25:
+            raise NoSpeechError(
+                "too_short",
+                "Write at least a few full sentences (25+ words) so the examiner can score it.",
+            )
+        normalized_task = "task1" if task_type == "task1" else "task2"
+        task_label = "Academic Writing Task 1" if normalized_task == "task1" else "Writing Task 2"
+        min_words = 150 if normalized_task == "task1" else 250
+        minutes = round(time_spent_sec / 60) if time_spent_sec else None
+
+        system_instruction = (
+            f"You are a certified IELTS writing examiner scoring {learner_name}'s {task_label} response "
+            f"(Goal: {learner_goal}). Apply the official four IELTS band descriptors honestly in 0.5-band steps: "
+            "Task Achievement/Response, Coherence & Cohesion, Lexical Resource, and Grammatical Range & Accuracy. "
+            "Never inflate bands with empty praise; penalize under-length responses, memorized templates and "
+            "off-topic writing. Cite exact sentences from the essay in every correction. "
+            "The upgraded_essay must keep the writer's own position and examples, fix every listed error, and read "
+            "like a natural band 8+ answer (clear paragraphs, varied complex sentences, precise topic vocabulary)."
+        )
+        prompt_text = (
+            f"Task type: {task_label} (minimum {min_words} words)\n"
+            f"Prompt:\n{prompt}\n\n"
+            f"Word count: {word_count}\n"
+            f"Time spent (minutes): {minutes if minutes else 'not recorded'}\n\n"
+            f"Essay:\n{essay}"
+        )
+        parsed, used_model = await self._run_interaction_with_fallback(
+            system_instruction=system_instruction,
+            prompt_text=prompt_text,
+            audio_bytes=None,
+            audio_mime=None,
+            schema_cls=WritingEvalResult,
+        )
+        criteria = parsed.criteria
+
+        def clamp_band(value: float) -> float:
+            return round(min(9.0, max(0.0, float(value))) * 2) / 2
+
+        def band_text(value: float) -> str:
+            return f"{clamp_band(value):.1f}"
+
+        task_band = clamp_band(criteria.task_response)
+        coherence_band = clamp_band(criteria.coherence)
+        lexical_band = clamp_band(criteria.lexical)
+        grammar_band = clamp_band(criteria.grammar)
+        overall_band = clamp_band(parsed.overall_band)
+        return {
+            "model": used_model,
+            "analysis": {
+                "band": band_text(overall_band),
+                "overallBand": overall_band,
+                "wordCount": word_count,
+                "criteria": {
+                    "taskResponse": {"band": band_text(task_band), "score": round(task_band * 10)},
+                    "coherence": {"band": band_text(coherence_band), "score": round(coherence_band * 10)},
+                    "lexical": {"band": band_text(lexical_band), "score": round(lexical_band * 10)},
+                    "grammar": {"band": band_text(grammar_band), "score": round(grammar_band * 10)},
+                },
+                "scores": {"overall": round(overall_band * 10)},
+                "pillars": None,
+                "summary": parsed.summary.strip(),
+                "strengths": [s.strip() for s in parsed.strengths if s.strip()][:3],
+                "improvements": [s.strip() for s in parsed.improvements if s.strip()][:4],
+                "corrections": [c.model_dump() for c in parsed.corrections[:5]],
+                "upgradedEssay": parsed.upgraded_essay.strip(),
+            },
+        }
+
+    async def generate_reading_passage(
+        self,
+        *,
+        difficulty: str = "medium",
+        topic: str = "",
+        learner_profile: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        profile = learner_profile or {}
+        learner_goal = str(profile.get("goal") or "").strip() or "IELTS"
+        normalized_difficulty = difficulty if difficulty in {"easy", "medium", "hard"} else "medium"
+        topic_line = f"Topic focus requested by the learner: {topic}" if topic else "Choose any exam-appropriate academic or general topic."
+
+        system_instruction = (
+            f"You are a certified IELTS reading item writer creating an original practice passage for a learner "
+            f"(Goal: {learner_goal}). Difficulty: {normalized_difficulty}. Write an original passage (never copy "
+            "published exam texts or copyrighted articles) of 280-420 words in 3-5 short paragraphs. Then write exactly "
+            "6 questions in passage order: mix 'mcq' (4 options), 'tfng' (options must be exactly ['True', 'False', 'Not Given']) "
+            "and at most two 'short' answer questions whose answers are 1-3 words taken from the passage. Every answer must be "
+            "unambiguously supported by a specific sentence in the passage, and every explanation must cite that evidence. "
+            "For mcq questions the answer field must match one of the options exactly."
+        )
+        prompt_text = f"Difficulty: {normalized_difficulty}\n{topic_line}\nCreate the passage and questions now."
+        parsed, used_model = await self._run_interaction_with_fallback(
+            system_instruction=system_instruction,
+            prompt_text=prompt_text,
+            audio_bytes=None,
+            audio_mime=None,
+            schema_cls=ReadingPassageResult,
+        )
+
+        passage_text = parsed.passage.strip()
+        if count_real_words(passage_text) < 150:
+            raise RuntimeError("Gemini returned a reading passage that was too short.")
+
+        questions = []
+        for item in parsed.questions[:8]:
+            qtype = item.type.strip().lower()
+            options = [o.strip() for o in item.options if o.strip()]
+            answer = item.answer.strip()
+            if qtype == "tfng":
+                qtype = "tfng"
+                options = ["True", "False", "Not Given"]
+                match = next((o for o in options if o.lower() == answer.lower()), None)
+                if match is None:
+                    continue
+                answer = match
+            elif qtype == "mcq":
+                match = next((o for o in options if o.lower() == answer.lower()), None)
+                if len(options) < 2 or match is None:
+                    continue
+                answer = match
+            elif qtype == "short":
+                options = []
+                if not answer:
+                    continue
+            else:
+                continue
+            questions.append(
+                {
+                    "id": len(questions) + 1,
+                    "type": qtype,
+                    "prompt": item.prompt.strip(),
+                    "options": options,
+                    "answer": answer,
+                    "explanation": item.explanation.strip(),
+                }
+            )
+        if len(questions) < 3:
+            raise RuntimeError("Gemini returned too few valid reading questions.")
+
+        return {
+            "model": used_model,
+            "passage": {
+                "title": parsed.title.strip(),
+                "text": passage_text,
+                "difficulty": normalized_difficulty,
+                "wordCount": count_real_words(passage_text),
+                "questions": questions,
+            },
+        }
+
+    async def generate_speaking_model_answer(
+        self,
+        *,
+        part: int,
+        question: str,
+        cue: str = "",
+        learner_profile: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        profile = learner_profile or {}
+        learner_goal = str(profile.get("goal") or "").strip() or "IELTS"
+        normalized_part = part if part in {1, 2, 3} else 2
+        part_label = {1: "Part 1 (short personal questions)", 2: "Part 2 (2-minute cue card)", 3: "Part 3 (abstract discussion)"}[normalized_part]
+        word_range = "120-200 words" if normalized_part == 2 else "50-90 words"
+
+        system_instruction = (
+            f"You are a certified IELTS speaking examiner and coach writing a model answer for a learner "
+            f"(Goal: {learner_goal}). Produce a natural, first-person Band 8+ spoken answer for the given {part_label} "
+            f"question in {word_range}. It must sound spoken rather than written: clear signposting, one or two natural "
+            "idioms, varied sentence length, and specific concrete detail instead of generic filler. Then list up to 4 "
+            "high-value phrases actually used in the answer with plain meanings and fresh examples, and up to 3 concrete "
+            "delivery tips for this answer."
+        )
+        prompt_text = f"Exam part: {part_label}\nQuestion: {question}"
+        if cue.strip():
+            prompt_text += f"\nCue points: {cue.strip()}"
+        parsed, used_model = await self._run_interaction_with_fallback(
+            system_instruction=system_instruction,
+            prompt_text=prompt_text,
+            audio_bytes=None,
+            audio_mime=None,
+            schema_cls=SpeakingModelAnswerResult,
+        )
+        answer = parsed.answer.strip()
+        if count_real_words(answer) < 30:
+            raise RuntimeError("Gemini returned a model answer that was too short.")
+        return {
+            "model": used_model,
+            "answer": {
+                "part": normalized_part,
+                "question": question.strip(),
+                "band9Answer": answer,
+                "vocabulary": [
+                    {"phrase": v.phrase.strip(), "meaning": v.meaning.strip(), "example": v.example.strip()}
+                    for v in parsed.vocabulary[:4]
+                    if v.phrase.strip()
+                ],
+                "deliveryTips": [t.strip() for t in parsed.delivery_tips[:3] if t.strip()],
+            },
         }
 
     async def evaluate_drill(

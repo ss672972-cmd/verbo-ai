@@ -24,6 +24,7 @@ from backend.gemini_service import (
     GeminiConfigError,
     NoSpeechError,
     count_real_words,
+    get_api_key,
     normalize_audio_mime,
 )
 from backend.quota_service import QuotaExceededError, QuotaGuardService
@@ -45,6 +46,15 @@ PUBLIC_FILES = {
     "app.js": "application/javascript; charset=utf-8",
     "engine.js": "application/javascript; charset=utf-8",
     "avatars.js": "application/javascript; charset=utf-8",
+    "plan.js": "application/javascript; charset=utf-8",
+    "wordbank.js": "application/javascript; charset=utf-8",
+    "call.js": "application/javascript; charset=utf-8",
+    "writing.js": "application/javascript; charset=utf-8",
+    "reading.js": "application/javascript; charset=utf-8",
+    "exam.js": "application/javascript; charset=utf-8",
+    "phone.html": "text/html; charset=utf-8",
+    "privacy.html": "text/html; charset=utf-8",
+    "terms.html": "text/html; charset=utf-8",
     "manifest.webmanifest": "application/manifest+json; charset=utf-8",
     "sw.js": "application/javascript; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -151,7 +161,7 @@ app.add_middleware(
 
 tts_service = TtsCacheService(
     cache_dir=DATA_DIR / ".tts_cache",
-    gemini_api_key=os.getenv("GEMINI_API_KEY") if _gemini_tts_enabled() else None,
+    gemini_api_key=get_api_key() if _gemini_tts_enabled() else None,
 )
 gemini_service = GeminiAudioCoachService()
 quota_service = QuotaGuardService(db_path=DATA_DIR / ".stimuler_quota.db")
@@ -665,6 +675,121 @@ async def roleplay_turn(
             duration_sec=duration_sec,
             audio_bytes=audio_bytes if audio_bytes else None,
             audio_mime=audio_mime,
+        ),
+    )
+
+
+@app.post("/api/ielts-writing")
+async def evaluate_ielts_writing(request: Request) -> JSONResponse:
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
+
+    task_type = str(payload.get("task_type") or "task2").strip().lower()
+    if task_type not in {"task1", "task2"}:
+        raise HTTPException(status_code=400, detail="task_type must be 'task1' or 'task2'.")
+
+    prompt = str(payload.get("prompt") or "").strip()
+    essay = str(payload.get("essay") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Missing writing prompt.")
+    if not essay:
+        raise HTTPException(status_code=400, detail="Write your essay before submitting.")
+    if len(essay) > 12000:
+        raise HTTPException(status_code=400, detail="Essay is too long (12,000 character limit).")
+    if count_real_words(essay) < 25:
+        raise HTTPException(status_code=400, detail="Write at least a few full sentences (25+ words) so the examiner can score it.")
+
+    raw_time = payload.get("time_spent_sec")
+    try:
+        time_spent_sec = float(raw_time) if raw_time is not None else None
+    except (TypeError, ValueError):
+        time_spent_sec = None
+
+    learner_profile = payload.get("learner_profile")
+    if not isinstance(learner_profile, dict):
+        learner_profile = {}
+
+    return await _run_guarded_ai(
+        request,
+        lambda: gemini_service.evaluate_ielts_writing(
+            task_type=task_type,
+            prompt=prompt,
+            essay=essay,
+            time_spent_sec=time_spent_sec,
+            learner_profile=learner_profile,
+        ),
+    )
+
+
+@app.post("/api/ielts-reading")
+async def generate_ielts_reading(request: Request) -> JSONResponse:
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
+
+    difficulty = str(payload.get("difficulty") or "medium").strip().lower()
+    if difficulty not in {"easy", "medium", "hard"}:
+        raise HTTPException(status_code=400, detail="difficulty must be 'easy', 'medium' or 'hard'.")
+
+    topic = str(payload.get("topic") or "").strip()
+    if len(topic) > 120:
+        raise HTTPException(status_code=400, detail="Topic is too long (120 character limit).")
+
+    learner_profile = payload.get("learner_profile")
+    if not isinstance(learner_profile, dict):
+        learner_profile = {}
+
+    return await _run_guarded_ai(
+        request,
+        lambda: gemini_service.generate_reading_passage(
+            difficulty=difficulty,
+            topic=topic,
+            learner_profile=learner_profile,
+        ),
+    )
+
+
+@app.post("/api/speaking-exam/model-answer")
+async def generate_speaking_model_answer(request: Request) -> JSONResponse:
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Request body must be a JSON object.")
+
+    try:
+        part = int(payload.get("part") or 2)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="part must be 1, 2 or 3.") from exc
+    if part not in {1, 2, 3}:
+        raise HTTPException(status_code=400, detail="part must be 1, 2 or 3.")
+
+    question = str(payload.get("question") or "").strip()
+    cue = str(payload.get("cue") or "").strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Missing speaking question.")
+    if len(question) > 600 or len(cue) > 600:
+        raise HTTPException(status_code=400, detail="Question or cue is too long (600 character limit).")
+
+    learner_profile = payload.get("learner_profile")
+    if not isinstance(learner_profile, dict):
+        learner_profile = {}
+
+    return await _run_guarded_ai(
+        request,
+        lambda: gemini_service.generate_speaking_model_answer(
+            part=part,
+            question=question,
+            cue=cue,
+            learner_profile=learner_profile,
         ),
     )
 

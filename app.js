@@ -358,6 +358,18 @@
     if (res && res.heroTopic) {
       state.homeHeroTopic = res.heroTopic;
     }
+    if (window.VerboPlan?.render) {
+      try {
+        window.VerboPlan.render();
+      } catch (err) {
+        console.warn('Plan render failed:', err);
+      }
+    }
+    const dueEl = $('homeWordbankDue');
+    if (dueEl && window.VerboWordBank?.getCounts) {
+      const counts = window.VerboWordBank.getCounts();
+      dueEl.textContent = counts.due ? `${counts.due} due · ${counts.total} saved` : `${counts.total} saved`;
+    }
   }
 
   function getPartnerGreetingText(av) {
@@ -402,8 +414,12 @@
     $('viewAccentLab').classList.toggle('hidden', viewName !== 'accent');
     $('viewProgress').classList.toggle('hidden', viewName !== 'progress');
     $('viewProfile')?.classList.toggle('hidden', viewName !== 'profile');
+    $('viewWordbank')?.classList.toggle('hidden', viewName !== 'wordbank');
+    $('viewWriting')?.classList.toggle('hidden', viewName !== 'writing');
+    $('viewReading')?.classList.toggle('hidden', viewName !== 'reading');
+    $('viewExam')?.classList.toggle('hidden', viewName !== 'exam');
 
-    $('navHomeBtn')?.classList.toggle('active', viewName === 'home' || viewName === 'impromptu');
+    $('navHomeBtn')?.classList.toggle('active', viewName === 'home' || viewName === 'impromptu' || viewName === 'wordbank' || viewName === 'writing' || viewName === 'reading' || viewName === 'exam');
     $('navRoleplayBtn').classList.toggle('active', viewName === 'roleplay');
     $('navAccentBtn').classList.toggle('active', viewName === 'accent');
     $('navProgressBtn').classList.toggle('active', viewName === 'progress');
@@ -411,6 +427,14 @@
 
     if (viewName === 'home') {
       renderHome();
+    } else if (viewName === 'wordbank') {
+      window.VerboWordBank?.render();
+    } else if (viewName === 'writing') {
+      window.VerboWriting?.render();
+    } else if (viewName === 'reading') {
+      window.VerboReading?.render();
+    } else if (viewName === 'exam') {
+      window.VerboExam?.render();
     } else if (viewName === 'roleplay') {
       if (!options.silent && prevView !== 'roleplay') {
         if (options.ensureChatPane !== false) {
@@ -880,7 +904,7 @@
     const avgWpm = wpmSessions.length
       ? Math.round(wpmSessions.reduce((acc, s) => acc + s.wpm, 0) / wpmSessions.length)
       : null;
-    const speechSessions = list.filter((s) => s.mode !== 'accent');
+    const speechSessions = list.filter((s) => s.mode !== 'accent' && s.mode !== 'writing' && s.mode !== 'reading');
     const avgFillers = speechSessions.length
       ? (speechSessions.reduce((acc, s) => acc + (s.fillerCount || 0), 0) / speechSessions.length).toFixed(1)
       : null;
@@ -1228,11 +1252,11 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            if (res.status === 400 && (data.error === 'no_speech' || data.error === 'too_short')) {
+            if (res.status >= 400 && res.status < 500 && typeof data.error === 'string' && data.error) {
               return {
                 ok: false,
                 errorCode: data.error,
-                message: data.message || 'No speech detected.',
+                message: data.message || 'Unable to process this recording. Please try again.',
               };
             }
             return {
@@ -2308,21 +2332,21 @@
       }
 
       const errData = await res.json().catch(() => ({}));
-      if (res.status === 400 && errData.error === 'no_speech') {
+      if (errData.error === 'no_speech') {
         showImpromptuError(
           'No speech detected. Check your microphone and try speaking again.',
           () => startImpromptuRecording()
         );
         return;
       }
-      if (res.status === 400 && errData.error === 'too_short') {
+      if (errData.error === 'too_short') {
         showImpromptuError(
           "We didn't catch enough speech to score. Please speak at least 1–2 full sentences.",
           () => startImpromptuRecording()
         );
         return;
       }
-      if (res.status === 429) {
+      if (errData.error === 'DAILY_QUOTA_EXCEEDED' || errData.quota) {
         if (errData.quota) {
           state.quota = errData.quota;
           renderQuotaPill();
@@ -2543,6 +2567,8 @@
     $('insightsSlowRewriteBtn').onclick = () => {
       playNeuralTTS(rewriteText, state.settings.rewriteVoice, 0.85);
     };
+
+    prepareRetakeBlock(analysis, originalText, rewriteText);
 
     const habits = deriveObservedHabits(analysis);
     const habitsList = $('insightsHabitsList');
@@ -3559,8 +3585,8 @@
           $('labRecStatus').textContent = 'Pronunciation breakdown ready.';
           return;
         }
-        if (res.status === 429) {
-          const errData = await res.json().catch(() => ({}));
+        const errData = await res.json().catch(() => ({}));
+        if (errData.error === 'DAILY_QUOTA_EXCEEDED' || errData.quota) {
           if (errData.quota) {
             state.quota = errData.quota;
             renderQuotaPill();
@@ -3699,6 +3725,366 @@
   }
 
   // =========================================================================
+  // FIX & REPEAT: record the native rewrite and compare bands
+  // =========================================================================
+  let retakeContext = null;
+  let retakeRecorder = null;
+  let retakeStream = null;
+  let retakeChunks = [];
+  let retakeRecognition = null;
+  let retakeTranscriptText = '';
+  let retakeConfidence = 0;
+  let retakeRecording = false;
+  let retakeStartedAt = 0;
+  let retakeTimerId = null;
+
+  function setRetakeStatus(message) {
+    const el = $('retakeStatus');
+    if (el) el.textContent = message || '';
+  }
+
+  function prepareRetakeBlock(analysis, originalText, rewriteText) {
+    const block = $('insightsRetakeBlock');
+    if (!block) return;
+    const target = String(rewriteText || analysis?.naturalRewrite || '').trim();
+    if (!target || !analysis) {
+      block.classList.add('hidden');
+      retakeContext = null;
+      return;
+    }
+    block.classList.remove('hidden');
+    const activeTopic = state.filteredTopics?.[state.topicIndex % Math.max(1, state.filteredTopics?.length || 1)];
+    retakeContext = {
+      analysis,
+      originalText: String(originalText || ''),
+      rewrite: target,
+      topic: activeTopic?.title || 'Speaking check',
+    };
+    $('retakeTargetText').textContent = target;
+    const result = $('retakeResult');
+    result.classList.add('hidden');
+    result.innerHTML = '';
+    const transcript = $('retakeTranscript');
+    transcript.classList.add('hidden');
+    transcript.innerHTML = '';
+    const btn = $('retakeRecordBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Record retake';
+      btn.classList.remove('btn-recording');
+    }
+    setRetakeStatus('Tap "Record retake" and read the rewrite aloud.');
+  }
+
+  function resetRetakeControl() {
+    if (retakeTimerId) clearTimeout(retakeTimerId);
+    retakeTimerId = null;
+    retakeRecording = false;
+    const btn = $('retakeRecordBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Record retake';
+      btn.classList.remove('btn-recording');
+    }
+  }
+
+  function showRetakeManualEntry(message) {
+    const host = $('retakeTranscript');
+    if (!host) return;
+    host.classList.remove('hidden');
+    host.innerHTML = '';
+    const note = document.createElement('p');
+    note.className = 'helper-text';
+    note.textContent = message;
+    const row = document.createElement('div');
+    row.className = 'retake-manual-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'text-input';
+    input.placeholder = 'Type what you said in your retake…';
+    input.setAttribute('aria-label', 'Retake transcript');
+    const checkBtn = document.createElement('button');
+    checkBtn.type = 'button';
+    checkBtn.className = 'btn btn-primary btn-sm';
+    checkBtn.textContent = 'Check retake';
+    checkBtn.addEventListener('click', () => {
+      const text = input.value.trim();
+      if (text.split(/\s+/).filter(Boolean).length < 3) {
+        setRetakeStatus('Type at least a few words, or record again.');
+        return;
+      }
+      host.classList.add('hidden');
+      evaluateRetake(text, 0.9, Math.max(8, Math.round(text.split(/\s+/).length / 2.4)), null);
+    });
+    row.appendChild(input);
+    row.appendChild(checkBtn);
+    host.appendChild(note);
+    host.appendChild(row);
+    input.focus();
+  }
+
+  async function toggleRetakeRecording() {
+    if (retakeRecording) {
+      stopRetakeRecording();
+      return;
+    }
+    if (!retakeContext) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showRetakeManualEntry('Recording is not supported in this browser. Type what you said to check your retake.');
+      return;
+    }
+    const btn = $('retakeRecordBtn');
+    try {
+      retakeStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints);
+    } catch {
+      showRetakeManualEntry('Microphone permission is needed to record. Allow it, or type what you said to check your retake.');
+      setRetakeStatus('Microphone blocked.');
+      return;
+    }
+    retakeChunks = [];
+    retakeTranscriptText = '';
+    retakeConfidence = 0;
+    retakeRecording = true;
+    retakeStartedAt = Date.now();
+    try {
+      retakeRecorder = createSafeMediaRecorder(retakeStream);
+      retakeRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) retakeChunks.push(e.data);
+      };
+      retakeRecorder.onstop = () => finishRetakeRecording();
+      startRecorderSafe(retakeRecorder);
+    } catch {
+      stopMediaStream(retakeStream);
+      retakeStream = null;
+      resetRetakeControl();
+      showRetakeManualEntry('Voice recording is unavailable here. Type what you said to check your retake.');
+      return;
+    }
+    const host = $('retakeTranscript');
+    if (host) {
+      host.classList.remove('hidden');
+      host.textContent = 'Listening…';
+    }
+    if (btn) {
+      btn.textContent = 'Stop & check';
+      btn.classList.add('btn-recording');
+    }
+    setRetakeStatus('Reading the rewrite aloud — tap stop when you finish (up to 30s).');
+    if (SpeechRecognitionCtor) {
+      try {
+        const rec = new SpeechRecognitionCtor();
+        retakeRecognition = rec;
+        rec.lang = 'en-IN';
+        rec.interimResults = true;
+        rec.continuous = true;
+        rec.maxAlternatives = 1;
+        rec.onresult = (event) => {
+          let full = '';
+          let confSum = 0;
+          let confCount = 0;
+          for (let i = 0; i < event.results.length; i++) {
+            const res = event.results[i];
+            const alt = res[0];
+            if (!alt) continue;
+            full += ` ${alt.transcript}`;
+            if (res.isFinal && typeof alt.confidence === 'number' && alt.confidence > 0) {
+              confSum += alt.confidence;
+              confCount += 1;
+            }
+          }
+          retakeTranscriptText = full.trim();
+          if (confCount) retakeConfidence = confSum / confCount;
+          if (host && retakeTranscriptText) host.textContent = `You: ${retakeTranscriptText}`;
+        };
+        rec.onerror = () => {};
+        rec.start();
+      } catch {
+        retakeRecognition = null;
+      }
+    }
+    retakeTimerId = setTimeout(() => stopRetakeRecording(), 30000);
+  }
+
+  function stopRetakeRecording() {
+    if (!retakeRecording) return;
+    retakeRecording = false;
+    if (retakeTimerId) clearTimeout(retakeTimerId);
+    retakeTimerId = null;
+    if (retakeRecognition) {
+      try {
+        retakeRecognition.onend = null;
+        retakeRecognition.stop();
+      } catch {
+        // ignore
+      }
+      retakeRecognition = null;
+    }
+    if (retakeRecorder && retakeRecorder.state !== 'inactive') {
+      try {
+        retakeRecorder.stop();
+      } catch {
+        finishRetakeRecording();
+      }
+    } else {
+      finishRetakeRecording();
+    }
+  }
+
+  function finishRetakeRecording() {
+    const btn = $('retakeRecordBtn');
+    if (btn) {
+      btn.textContent = 'Record retake';
+      btn.classList.remove('btn-recording');
+    }
+    const durationSec = Math.max(1, (Date.now() - retakeStartedAt) / 1000);
+    const mime = retakeRecorder?.mimeType || pickSupportedAudioMimeType() || 'audio/webm';
+    const blob = retakeChunks.length ? new Blob(retakeChunks, { type: mime }) : null;
+    retakeChunks = [];
+    retakeRecorder = null;
+    if (retakeStream) {
+      stopMediaStream(retakeStream);
+      retakeStream = null;
+    }
+    const finalText = String(retakeTranscriptText || '').trim();
+    const host = $('retakeTranscript');
+    if (finalText) {
+      if (host) {
+        host.classList.remove('hidden');
+        host.textContent = `You: ${finalText}`;
+      }
+      evaluateRetake(finalText, retakeConfidence || 0.9, durationSec, blob);
+    } else {
+      setRetakeStatus("We didn't catch your retake.");
+      showRetakeManualEntry('No speech was captured. Record again, or type what you said.');
+    }
+  }
+
+  function retakePillarRow(label, before, after) {
+    const row = document.createElement('div');
+    row.className = 'retake-pillar-row';
+    const name = document.createElement('span');
+    name.textContent = label;
+    const change = document.createElement('strong');
+    const delta = Number(after) - Number(before);
+    const sign = delta > 0 ? '+' : '';
+    change.textContent = `${before}% → ${after}% (${sign}${delta})`;
+    change.className = delta > 0 ? 'is-up' : delta < 0 ? 'is-down' : '';
+    row.appendChild(name);
+    row.appendChild(change);
+    return row;
+  }
+
+  function renderRetakeResult(before, after, matchInfo) {
+    const result = $('retakeResult');
+    if (!result) return;
+    result.classList.remove('hidden');
+    result.innerHTML = '';
+
+    const beforeBand = Number(before?.band);
+    const afterBand = Number(after?.band);
+    const delta = Number.isFinite(beforeBand) && Number.isFinite(afterBand) ? Math.round((afterBand - beforeBand) * 10) / 10 : null;
+
+    const head = document.createElement('div');
+    head.className = 'retake-result-head';
+    const bandLine = document.createElement('strong');
+    bandLine.className = 'retake-band-line';
+    bandLine.textContent = `First try ${before?.band ?? '--'} → Retake ${after?.band ?? '--'}`;
+    head.appendChild(bandLine);
+    if (delta !== null) {
+      const deltaEl = document.createElement('span');
+      deltaEl.className = `retake-delta${delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : ''}`;
+      deltaEl.textContent = delta > 0 ? `+${delta} band` : delta < 0 ? `${delta} band` : 'Same band — focus on the missed words';
+      head.appendChild(deltaEl);
+    }
+    result.appendChild(head);
+
+    if (matchInfo && Number.isFinite(matchInfo.accuracy)) {
+      const matchLine = document.createElement('p');
+      matchLine.className = 'retake-match-line';
+      matchLine.textContent = `Clarity on the rewrite: ${matchInfo.accuracy}%${matchInfo.missedWords?.length ? ` · check: ${matchInfo.missedWords.slice(0, 5).join(', ')}` : ''}`;
+      result.appendChild(matchLine);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'retake-pillars';
+    const labels = [
+      ['fluency', 'Fluency'],
+      ['pronunciation', 'Pronunciation'],
+      ['grammar', 'Grammar'],
+      ['vocabulary', 'Vocabulary'],
+    ];
+    for (const [key, label] of labels) {
+      const b = before?.pillars?.[key];
+      const a = after?.pillars?.[key];
+      if (typeof b === 'number' && typeof a === 'number') {
+        grid.appendChild(retakePillarRow(label, b, a));
+      }
+    }
+    if (grid.children.length) result.appendChild(grid);
+
+    const habits = Array.isArray(after?.topHabits) ? after.topHabits : [];
+    if (habits.length) {
+      const tip = document.createElement('p');
+      tip.className = 'retake-tip';
+      tip.textContent = `Next focus: ${habits[0]}`;
+      result.appendChild(tip);
+    }
+
+    const btn = $('retakeRecordBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Record retake again';
+    }
+  }
+
+  async function evaluateRetake(text, confidence, durationSec, audioBlob) {
+    const ctx = retakeContext;
+    if (!ctx) return;
+    setRetakeStatus('Checking your retake…');
+    const btn = $('retakeRecordBtn');
+    if (btn) btn.disabled = true;
+    const clean = String(text || '').trim();
+    let analysis = null;
+    try {
+      const form = new FormData();
+      form.append('topic', `Fix & repeat: ${ctx.topic}`);
+      form.append('transcript', clean);
+      form.append('duration_sec', String(durationSec || 10));
+      if (audioBlob && audioBlob.size) form.append('audio', audioBlob, 'retake.webm');
+      form.append('memory_json', JSON.stringify(state.memories?.['sarah-coach'] || []));
+      form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
+      const res = await fetch(apiUrl('/api/evaluate'), { method: 'POST', headers: authHeaders(), body: form });
+      const data = await res.json().catch(() => ({}));
+      if (data.quota) state.quota = data.quota;
+      if (res.ok && data.analysis) analysis = data.analysis;
+    } catch {
+      analysis = null;
+    }
+    if (!analysis) {
+      const sarah = state.avatars.find((a) => a.id === 'sarah-coach') || getActiveAvatar();
+      analysis = analyzeUserTurn(clean, sarah, {
+        durationSec: durationSec || 10,
+        confidence: confidence || 0.9,
+        isImpromptu: true,
+      });
+    }
+    const engine = window.EnglishPracticeEngine;
+    const matchInfo = engine?.analyzePronunciation
+      ? engine.analyzePronunciation(ctx.rewrite, clean, confidence || 0.9)
+      : null;
+    renderRetakeResult(ctx.analysis, analysis, matchInfo);
+    const delta = (Number(analysis.band) || 0) - (Number(ctx.analysis.band) || 0);
+    setRetakeStatus(delta > 0 ? 'Band improved — saved to your progress.' : 'Retake saved — try it once more after reviewing the missed words.');
+    recordPracticeSession({
+      mode: 'retake',
+      label: `Retake: ${ctx.topic}`,
+      analysis,
+      originalText: clean,
+      planLabel: ctx.topic,
+    });
+  }
+
+  // =========================================================================
   // VIEW 4: Progress Dashboard & Cross-Session Memory
   // =========================================================================
   function localDateKey(dateObj) {
@@ -3763,7 +4149,7 @@
     state.sharedMemory = next.slice(0, 10);
   }
 
-  function recordPracticeSession({ mode, label, analysis }) {
+  function recordPracticeSession({ mode, label, analysis, originalText, planLabel }) {
     if (!analysis) return;
     const now = new Date();
     const parsedBand = Number(analysis.band);
@@ -3793,6 +4179,25 @@
       updateSharedMemoryFromAnalysis(mode, analysis);
     }
 
+    if (window.VerboWordBank?.addFromAnalysis) {
+      try {
+        window.VerboWordBank.addFromAnalysis(
+          analysis,
+          label,
+          originalText || (mode === 'impromptu' ? state.lastSpokenText : '')
+        );
+      } catch (err) {
+        console.warn('Word bank sync failed:', err);
+      }
+    }
+    if (window.VerboPlan?.notifySession) {
+      try {
+        window.VerboPlan.notifySession({ mode, label: planLabel || label });
+      } catch (err) {
+        console.warn('Plan update failed:', err);
+      }
+    }
+
     persistAll();
     renderStreakPill();
     renderHome();
@@ -3800,6 +4205,8 @@
       renderProgressView();
     } else if (state.settings.activeView === 'profile') {
       renderProfileView();
+    } else if (state.settings.activeView === 'wordbank') {
+      window.VerboWordBank?.render();
     }
     pushCloudState();
   }
@@ -4315,6 +4722,17 @@
   }
 
   function bindEvents() {
+    // New feature entry points: Call Sarah, IELTS Writing, Word Bank, Fix & Repeat
+    $('homeStudioCallBtn')?.addEventListener('click', () => window.VerboCall?.startCall({}));
+    $('homeStudioWritingBtn')?.addEventListener('click', () => switchView('writing'));
+    $('homeStudioWordbankBtn')?.addEventListener('click', () => switchView('wordbank'));
+    $('homeStudioReadingBtn')?.addEventListener('click', () => switchView('reading'));
+    $('homeStudioExamBtn')?.addEventListener('click', () => switchView('exam'));
+    $('wordbankBackBtn')?.addEventListener('click', () => switchView('home'));
+    $('writingBackBtn')?.addEventListener('click', () => switchView('home'));
+    $('wordbankReviewBtn')?.addEventListener('click', () => window.VerboWordBank?.startReview());
+    $('retakeRecordBtn')?.addEventListener('click', () => toggleRetakeRecording());
+
     // Mode Navigation
     $('navHomeBtn')?.addEventListener('click', () => switchView('home'));
     $('navRoleplayBtn').addEventListener('click', () => switchView('roleplay'));
@@ -4556,11 +4974,11 @@
 
     for (const linkId of ['privacyLink', 'paywallPrivacyLink', 'profilePrivacyLink']) {
       const el = $(linkId);
-      if (el) el.href = apiUrl('/privacy');
+      if (el) el.href = apiUrl('/privacy.html');
     }
     for (const linkId of ['termsLink', 'paywallTermsLink', 'profileTermsLink']) {
       const el = $(linkId);
-      if (el) el.href = apiUrl('/terms');
+      if (el) el.href = apiUrl('/terms.html');
     }
 
     $('googleSignInBtn').addEventListener('click', () => startOAuthLogin('google'));
@@ -4771,6 +5189,163 @@
   } catch {
     // ignore
   }
+  function bridgeSpeak(text, opts = {}) {
+    return new Promise((resolve) => {
+      const clean = String(text || '').trim();
+      if (!clean) {
+        resolve();
+        return;
+      }
+      const avatar = state.avatars.find((a) => a.id === (opts.avatarId || 'sarah-coach')) || getActiveAvatar();
+      const chosenVoice = resolveVoiceId(avatar?.voiceId) || 'en-US-AvaMultilingualNeural';
+      const words = clean.split(/\s+/).length;
+      const maxWait = Math.min(60000, 4000 + words * 520);
+      const audio = getOrCreateSharedAudio();
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(guard);
+        audio.removeEventListener('ended', finish);
+        resolve();
+      };
+      const guard = setTimeout(finish, maxWait);
+      audio.addEventListener('ended', finish);
+      const speakWithDevice = () => {
+        if (!('speechSynthesis' in window)) {
+          finish();
+          return;
+        }
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(clean);
+          utter.lang = 'en-IN';
+          utter.rate = opts.rate || 1;
+          utter.onend = finish;
+          utter.onerror = finish;
+          window.speechSynthesis.speak(utter);
+        } catch {
+          finish();
+        }
+      };
+      playNeuralTTS(clean, chosenVoice, opts.rate || 1)
+        .then(() => {
+          if (audio && !audio.paused && audio.src) {
+            if (audio.ended) finish();
+          } else if (audio && audio.paused && !audio.ended) {
+            speakWithDevice();
+          } else {
+            setTimeout(() => {
+              if (audio.paused || audio.ended) finish();
+            }, 600);
+          }
+        })
+        .catch(speakWithDevice);
+    });
+  }
+
+  window.VerboBridge = {
+    getState: () => state,
+    getTopics: () => IMPROMPTU_TOPICS,
+    switchView,
+    speak: bridgeSpeak,
+    stopAudio: stopAllAudio,
+    apiUrl,
+    authHeaders,
+    postJson: (path, body) =>
+      fetch(apiUrl(path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(body),
+      }),
+    analyzeText: (text, meta = {}) => {
+      const sarah = state.avatars.find((a) => a.id === 'sarah-coach') || getActiveAvatar();
+      return analyzeUserTurn(String(text || ''), sarah, {
+        durationSec: meta.durationSec || null,
+        confidence: meta.confidence || 0.9,
+        isImpromptu: true,
+      });
+    },
+    localReply: (text, history, analysis) => {
+      const sarah = state.avatars.find((a) => a.id === 'sarah-coach') || getActiveAvatar();
+      return generateLocalReply(text, sarah, history || [], analysis || null);
+    },
+    callRoleplayTurn: async ({ text, history, avatarId }) => {
+      const av = state.avatars.find((a) => a.id === (avatarId || 'sarah-coach')) || getActiveAvatar();
+      const localAnalysis = analyzeUserTurn(text, av, { isImpromptu: false });
+      try {
+        const form = new FormData();
+        form.append('avatar_json', JSON.stringify(av));
+        form.append('history_json', JSON.stringify((history || []).slice(-8)));
+        form.append('memory_json', JSON.stringify(getCombinedMemoryNotes(av.id)));
+        form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
+        form.append('user_text', text);
+        form.append('duration_sec', '0');
+        const res = await fetch(apiUrl('/api/roleplay'), { method: 'POST', headers: authHeaders(), body: form });
+        const data = await res.json().catch(() => ({}));
+        if (data.quota) state.quota = data.quota;
+        if (res.ok && data.reply) {
+          return { reply: data.reply, analysis: data.analysis || localAnalysis };
+        }
+      } catch {
+        // fall back to local reply
+      }
+      return { reply: generateLocalReply(text, av, history || [], localAnalysis), analysis: localAnalysis };
+    },
+    evaluateTranscript: async ({ topic, transcript, durationSec }) => {
+      try {
+        const form = new FormData();
+        form.append('topic', topic);
+        form.append('transcript', transcript);
+        form.append('duration_sec', String(durationSec || 30));
+        form.append('memory_json', JSON.stringify(getCombinedMemoryNotes('sarah-coach')));
+        form.append('learner_profile_json', JSON.stringify(state.learnerProfile || {}));
+        const res = await fetch(apiUrl('/api/evaluate'), { method: 'POST', headers: authHeaders(), body: form });
+        const data = await res.json().catch(() => ({}));
+        if (data.quota) state.quota = data.quota;
+        if (res.ok && data.analysis) return data.analysis;
+      } catch {
+        // fall back to local analysis
+      }
+      return null;
+    },
+    recordSession: ({ mode, label, analysis, originalText }) => {
+      recordPracticeSession({ mode, label, analysis, originalText });
+    },
+    launchTopicById: (topicId) => {
+      const idx = IMPROMPTU_TOPICS.findIndex((t) => t.id === topicId);
+      state.topicCategory = 'All';
+      state.filteredTopics = [...IMPROMPTU_TOPICS];
+      state.topicIndex = idx >= 0 ? idx : 0;
+      renderTopicFilters();
+      renderActiveTopic();
+      switchView('impromptu');
+    },
+    launchCustomTopic: ({ title, prompt, cue, category, durationSec }) => {
+      const cleanTitle = String(title || '').trim();
+      if (!cleanTitle) return;
+      const id = `exam-${Date.now()}`;
+      IMPROMPTU_TOPICS.unshift({
+        id,
+        title: cleanTitle,
+        prompt: String(prompt || cleanTitle).trim(),
+        cue: String(cue || '').trim(),
+        category: category || 'IELTS Exam',
+        durationSec: Number(durationSec) || 60,
+      });
+      state.topicCategory = 'All';
+      state.filteredTopics = [...IMPROMPTU_TOPICS];
+      state.topicIndex = 0;
+      renderTopicFilters();
+      renderActiveTopic();
+      switchView('impromptu');
+    },
+    startCall: (options) => window.VerboCall?.startCall(options),
+    openWordbank: () => switchView('wordbank'),
+    refreshHome: () => renderHome(),
+    notifyTaskMode: (mode) => window.VerboPlan?.notifyTaskMode(mode),
+  };
+
   loadStoredAuthToken();
   initOnboardingController();
   initState();
@@ -4792,11 +5367,6 @@
 
   if (window.self !== window.top || isCapacitorNative()) {
     $('phonePreviewBtn')?.classList.add('hidden');
-  }
-
-  if (!onboardingCtrl?.isCompleted() && !state.learnerProfile?.welcomed && !state.authToken) {
-    if (onboardingCtrl) onboardingCtrl.open(1);
-    else openAuthModal('welcome');
   }
 
   if ('serviceWorker' in navigator && !isCapacitorNative()) {

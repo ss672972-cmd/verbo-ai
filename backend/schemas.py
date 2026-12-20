@@ -56,9 +56,52 @@ class PronunciationTip(BaseModel):
     detail: str = Field(..., description="Concrete articulatory guidance based on the audio.")
 
 
+class WritingCriteria(BaseModel):
+    task_response: float = Field(..., ge=0, le=9, description="IELTS Task Achievement / Task Response band in 0.5 steps.")
+    coherence: float = Field(..., ge=0, le=9, description="IELTS Coherence and Cohesion band in 0.5 steps.")
+    lexical: float = Field(..., ge=0, le=9, description="IELTS Lexical Resource band in 0.5 steps.")
+    grammar: float = Field(..., ge=0, le=9, description="IELTS Grammatical Range and Accuracy band in 0.5 steps.")
+
+
+class WritingEvalResult(BaseModel):
+    criteria: WritingCriteria
+    overall_band: float = Field(..., ge=0, le=9, description="Overall IELTS writing band in 0.5 steps (average of the four criteria).")
+    summary: str = Field(..., description="2-3 sentence calibrated examiner summary anchored to the essay's evidence.")
+    strengths: List[str] = Field(default_factory=list, description="Up to 3 concrete strengths observed in the essay.")
+    improvements: List[str] = Field(default_factory=list, description="Up to 4 prioritized, actionable improvements.")
+    corrections: List[CorrectionItem] = Field(default_factory=list, description="Up to 5 exact sentence corrections.")
+    upgraded_essay: str = Field(..., description="A band 8+ rewrite of the same essay preserving the writer's position and examples.")
+
+
 class DrillEvalResult(BaseModel):
     heard_transcript: str = Field(..., description="Exact words and sounds heard in the user's audio.")
     accuracy: int = Field(..., ge=0, le=100, description="Overall pronunciation match percentage against the target phrase.")
     pronunciation_notes: str = Field(..., description="1-2 sentence calibrated observation of accent clarity, pacing, and phoneme accuracy.")
     unclear_words: List[str] = Field(default_factory=list, description="Words from the target phrase that sounded dropped, slurred, or mispronounced.")
     tips: List[PronunciationTip] = Field(default_factory=list)
+
+
+class ReadingQuestionItem(BaseModel):
+    type: str = Field(..., description="Question format: 'mcq', 'tfng' (True/False/Not Given) or 'short'.")
+    prompt: str = Field(..., description="The question text exactly as an exam candidate would read it.")
+    options: List[str] = Field(default_factory=list, description="Answer options for mcq/tfng questions; empty for short answers.")
+    answer: str = Field(..., description="The correct answer. For mcq it must match one option exactly; for tfng use 'True', 'False' or 'Not Given'.")
+    explanation: str = Field(..., description="1-2 sentence evidence-based reason citing the passage.")
+
+
+class ReadingPassageResult(BaseModel):
+    title: str = Field(..., description="Short title for the passage.")
+    passage: str = Field(..., description="The reading passage, 280-420 words, with 3-5 short paragraphs separated by blank lines.")
+    questions: List[ReadingQuestionItem] = Field(..., description="6 comprehension questions in passage order.")
+
+
+class PhraseUpgrade(BaseModel):
+    phrase: str = Field(..., description="A natural Band 8+ phrase from the model answer.")
+    meaning: str = Field(..., description="Short plain-English meaning or usage note.")
+    example: str = Field(..., description="One fresh example sentence using the phrase.")
+
+
+class SpeakingModelAnswerResult(BaseModel):
+    answer: str = Field(..., description="A natural Band 8+ spoken answer in first person, 120-200 words for Part 2 or 50-90 words for Parts 1 and 3.")
+    vocabulary: List[PhraseUpgrade] = Field(default_factory=list, description="Up to 4 high-value phrases used in the answer.")
+    delivery_tips: List[str] = Field(default_factory=list, description="Up to 3 concrete delivery tips for this answer (pacing, stress, structure).")

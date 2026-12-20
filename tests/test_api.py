@@ -29,6 +29,7 @@ def isolated_quota_db(tmp_path, monkeypatch):
 
 def test_health_and_static_security(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     res = client.get("/api/health")
     assert res.status_code == 200
@@ -68,6 +69,22 @@ def test_health_and_static_security(monkeypatch):
     assert client.get("/icon.svg").status_code == 200
     assert client.get("/icon-192.png").status_code == 200
     assert client.get("/icon-512.png").status_code == 200
+
+    for script_path, marker in (
+        ("/plan.js", "VerboPlan"),
+        ("/wordbank.js", "Wordbank"),
+        ("/call.js", "Call"),
+        ("/writing.js", "Writing"),
+    ):
+        script_res = client.get(script_path)
+        assert script_res.status_code == 200, script_path
+        assert "javascript" in script_res.headers["content-type"], script_path
+        assert script_res.text.strip(), script_path
+
+    for page_path, marker in (("/privacy", "Privacy Policy"), ("/terms", "Terms of Use"), ("/phone", "Phone Preview")):
+        page_res = client.get(page_path)
+        assert page_res.status_code == 200, page_path
+        assert marker in page_res.text, page_path
 
     # Private files must not be served
     assert client.get("/main.py").status_code == 404
@@ -131,6 +148,7 @@ def test_tts_validation():
 
 def test_evaluate_requires_key_when_missing(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
     res = client.post(
         "/api/evaluate",
         data={"topic": "Introduce yourself", "transcript": "Hello I am Sachin from Jaipur."},
@@ -770,3 +788,274 @@ def test_evaluate_rejects_silence_and_short_speech(monkeypatch):
         )
         assert silent_audio.status_code == 400
         assert silent_audio.json()["error"] == "no_speech"
+
+
+def test_ielts_writing_endpoint_and_validation(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    captured = {}
+
+    long_enough_essay = (
+        "Many people believe that learning a second language helps professionals grow faster in their careers. "
+        "In my view, speaking another language opens doors to better jobs, deeper relationships, and clearer "
+        "thinking, although it demands consistent daily practice and patience from every learner."
+    )
+
+    bad_task = client.post("/api/ielts-writing", json={"task_type": "task3", "prompt": "P", "essay": long_enough_essay})
+    assert bad_task.status_code == 400
+
+    missing_prompt = client.post("/api/ielts-writing", json={"task_type": "task2", "prompt": "  ", "essay": long_enough_essay})
+    assert missing_prompt.status_code == 400
+
+    short_essay = client.post("/api/ielts-writing", json={"task_type": "task2", "prompt": "P", "essay": "Too short essay."})
+    assert short_essay.status_code == 400
+
+    too_long = client.post("/api/ielts-writing", json={"task_type": "task2", "prompt": "P", "essay": "word " * 3000})
+    assert too_long.status_code == 400
+
+    async def fake_evaluate_ielts_writing(**kwargs):
+        captured.update(kwargs)
+        return {
+            "model": "gemini-3.5-flash-lite",
+            "analysis": {
+                "band": "7.0",
+                "overallBand": 7.0,
+                "wordCount": 41,
+                "criteria": {
+                    "taskResponse": {"band": "7.0", "score": 70},
+                    "coherence": {"band": "7.0", "score": 70},
+                    "lexical": {"band": "7.0", "score": 70},
+                    "grammar": {"band": "7.0", "score": 70},
+                },
+                "scores": {"overall": 70},
+                "pillars": None,
+                "summary": "Solid position with clear support.",
+                "strengths": ["Clear thesis"],
+                "improvements": ["Vary sentence structure"],
+                "corrections": [],
+                "upgradedEssay": "An improved version of the essay.",
+            },
+        }
+
+    monkeypatch.setattr(main.gemini_service, "evaluate_ielts_writing", fake_evaluate_ielts_writing)
+    ok = client.post(
+        "/api/ielts-writing",
+        json={
+            "task_type": "task1",
+            "prompt": "Describe the chart.",
+            "essay": long_enough_essay,
+            "time_spent_sec": 1200,
+            "learner_profile": {"name": "Asha", "goal": "IELTS"},
+        },
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["analysis"]["band"] == "7.0"
+    assert body["analysis"]["criteria"]["taskResponse"]["score"] == 70
+    assert body["analysis"]["upgradedEssay"] == "An improved version of the essay."
+    assert captured["task_type"] == "task1"
+    assert captured["prompt"] == "Describe the chart."
+    assert captured["time_spent_sec"] == 1200.0
+    assert captured["learner_profile"] == {"name": "Asha", "goal": "IELTS"}
+
+
+def test_readme_documents_real_app():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    assert "Verbo AI" in readme
+    assert "Stimuler Studio" not in readme
+    assert "uvicorn main:app" in readme
+    assert "FastAPI" in readme
+
+
+def test_readme_quickstart_path_exists():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    absolute = re.findall(r"(?<![\w:])/(?:Users|home|root|vercel)/[^\s`)\"']+", readme)
+    missing = [p for p in absolute if not Path(p).exists()]
+    assert missing == [], f"README points at nonexistent local paths: {missing}"
+    for rel in ["main.py", "requirements.txt", ".env.example", "scripts/prepare_mobile_www.py", "index.html"]:
+        assert (root / rel).is_file(), f"README references missing file: {rel}"
+
+
+def test_prepare_mobile_www_runs_and_outputs_scripts(tmp_path, monkeypatch):
+    import importlib.util
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("prepare_mobile_www", root / "scripts" / "prepare_mobile_www.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "WWW_DIR", tmp_path / "www")
+    module.main()
+
+    html = (root / "index.html").read_text(encoding="utf-8")
+    referenced = re.findall(r'<script src="/([^"]+\.js)"', html)
+    assert referenced
+    built = {p.name for p in (tmp_path / "www").iterdir()}
+    missing = [name for name in referenced if name not in built and name != "config.js"]
+    assert missing == [], f"www/ bundle missing scripts referenced by index.html: {missing}"
+    config = (tmp_path / "www" / "config.js").read_text(encoding="utf-8")
+    assert "window.VERBO_CONFIG" in config
+
+
+def test_google_gemini_api_key_fallback(monkeypatch):
+    from backend import gemini_service
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-google-key")
+    assert gemini_service.get_api_key() == "test-google-key"
+    assert gemini_service.GeminiAudioCoachService().is_configured() is True
+    built = {}
+    class FakeModels:
+        pass
+    class FakeClient:
+        def __init__(self, **kwargs):
+            built.update(kwargs)
+    monkeypatch.setattr(gemini_service.genai, "Client", FakeClient)
+    gemini_service._build_client()
+    assert built["api_key"] == "test-google-key"
+
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
+    assert gemini_service.get_api_key() == ""
+    assert gemini_service.GeminiAudioCoachService().is_configured() is False
+    essay = " ".join(["word"] * 40)
+    res = client.post("/api/ielts-writing", json={"task_type": "task2", "prompt": "Some prompt", "essay": essay})
+    assert res.status_code == 503
+    assert res.json()["error"] == "GEMINI_API_KEY_MISSING"
+
+
+def test_ielts_reading_route_validation_and_success(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
+    missing = client.post("/api/ielts-reading", json={"difficulty": "medium"})
+    assert missing.status_code == 503
+    assert missing.json()["error"] == "GEMINI_API_KEY_MISSING"
+
+    bad_diff = client.post("/api/ielts-reading", json={"difficulty": "impossible"})
+    assert bad_diff.status_code == 400
+    long_topic = client.post("/api/ielts-reading", json={"topic": "x" * 200})
+    assert long_topic.status_code == 400
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    captured = {}
+
+    async def fake_generate_reading_passage(**kwargs):
+        captured.update(kwargs)
+        return {
+            "model": "gemini-3.5-flash-lite",
+            "passage": {
+                "title": "Urban Trees",
+                "text": "Paragraph one. " * 40,
+                "difficulty": kwargs["difficulty"],
+                "wordCount": 80,
+                "questions": [
+                    {
+                        "id": 1,
+                        "type": "mcq",
+                        "prompt": "What is the main idea?",
+                        "options": ["A", "B", "C", "D"],
+                        "answer": "B",
+                        "explanation": "Paragraph one states B.",
+                    }
+                ],
+            },
+        }
+
+    monkeypatch.setattr(main.gemini_service, "generate_reading_passage", fake_generate_reading_passage)
+    ok = client.post(
+        "/api/ielts-reading",
+        json={"difficulty": "hard", "topic": "city parks", "learner_profile": {"goal": "IELTS"}},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["passage"]["title"] == "Urban Trees"
+    assert body["passage"]["questions"][0]["answer"] == "B"
+    assert captured == {"difficulty": "hard", "topic": "city parks", "learner_profile": {"goal": "IELTS"}}
+
+
+def test_speaking_model_answer_route_validation_and_success(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
+    missing = client.post("/api/speaking-exam/model-answer", json={"part": 2, "question": "Describe a skill."})
+    assert missing.status_code == 503
+    assert missing.json()["error"] == "GEMINI_API_KEY_MISSING"
+
+    bad_part = client.post("/api/speaking-exam/model-answer", json={"part": 4, "question": "Q"})
+    assert bad_part.status_code == 400
+    bad_part_type = client.post("/api/speaking-exam/model-answer", json={"part": "two", "question": "Q"})
+    assert bad_part_type.status_code == 400
+    empty_question = client.post("/api/speaking-exam/model-answer", json={"part": 1, "question": "  "})
+    assert empty_question.status_code == 400
+    long_question = client.post("/api/speaking-exam/model-answer", json={"part": 1, "question": "q" * 700})
+    assert long_question.status_code == 400
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    captured = {}
+
+    async def fake_generate_speaking_model_answer(**kwargs):
+        captured.update(kwargs)
+        return {
+            "model": "gemini-3.5-flash-lite",
+            "answer": {
+                "part": kwargs["part"],
+                "question": kwargs["question"],
+                "band9Answer": "A natural spoken answer.",
+                "vocabulary": [{"phrase": "hands-on", "meaning": "practical", "example": "Hands-on practice helps."}],
+                "deliveryTips": ["Slow down on the opening sentence."],
+            },
+        }
+
+    monkeypatch.setattr(main.gemini_service, "generate_speaking_model_answer", fake_generate_speaking_model_answer)
+    ok = client.post(
+        "/api/speaking-exam/model-answer",
+        json={"part": 2, "question": "Describe a skill you learned.", "cue": "what, when, how", "learner_profile": {"goal": "IELTS"}},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["answer"]["band9Answer"] == "A natural spoken answer."
+    assert captured == {
+        "part": 2,
+        "question": "Describe a skill you learned.",
+        "cue": "what, when, how",
+        "learner_profile": {"goal": "IELTS"},
+    }
+
+
+def test_generate_reading_passage_filters_invalid_questions(monkeypatch):
+    import asyncio
+    from backend import gemini_service
+    from backend.schemas import ReadingPassageResult
+
+    service = gemini_service.GeminiAudioCoachService()
+    passage = " ".join(["The city planted trees along every street."] * 40)
+
+    async def fake_run(**kwargs):
+        return (
+            ReadingPassageResult(
+                title="Urban Trees",
+                passage=passage,
+                questions=[
+                    {"type": "mcq", "prompt": "Q1", "options": ["A", "B", "C", "D"], "answer": "b", "explanation": "because B"},
+                    {"type": "mcq", "prompt": "Q2 bad answer", "options": ["A", "B"], "answer": "Z", "explanation": "x"},
+                    {"type": "tfng", "prompt": "Q3", "options": ["Yes", "No"], "answer": "not given", "explanation": "not stated"},
+                    {"type": "short", "prompt": "Q4", "options": [], "answer": "trees", "explanation": "paragraph one"},
+                    {"type": "essay", "prompt": "Q5", "options": [], "answer": "x", "explanation": "x"},
+                ],
+            ),
+            "fake-model",
+        )
+
+    monkeypatch.setattr(service, "_run_interaction_with_fallback", fake_run)
+    result = asyncio.run(service.generate_reading_passage(difficulty="easy"))
+    questions = result["passage"]["questions"]
+    assert [q["id"] for q in questions] == [1, 2, 3]
+    assert [q["type"] for q in questions] == ["mcq", "tfng", "short"]
+    assert questions[0]["answer"] == "B"
+    assert questions[1]["options"] == ["True", "False", "Not Given"]
+    assert questions[1]["answer"] == "Not Given"
